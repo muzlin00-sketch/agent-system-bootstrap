@@ -284,7 +284,7 @@ test('Test 1: scan-existing 只读盘点——分叉、同名冲突、跳过内�
     assert.equal(report.summary.skillConflicts, 2, 'summary.skillConflicts 应为 2（legacy-skill 与 linked-skill）');
     assert.equal(report.summary.builtinSkipped, 1, 'summary.builtinSkipped 应为 1');
     assert.equal(report.summary.secretHits, 1, 'summary.secretHits 应为 1');
-    assert.deepEqual(report.secrets.map(s => [s.file, s.line, s.type]), [[path.join('.codex', 'AGENTS.md'), 3, 'openai-style-key']]);
+    assert.deepEqual(report.secrets.map(s => [s.file, s.line, s.type]), [['.codex/AGENTS.md', 3, 'openai-style-key']]);
     assert.ok(!/版本 A|版本 B/.test(json.stdout) || report.skillConflicts === 1, '冲突明细不应把技能正文漏出来');
 
     // 1g 只读：扫描不创建、不修改、不删除任何东西
@@ -428,7 +428,7 @@ test('Test 3: --minimal 极简 → 升级补齐完整模式，用户自定义条
     // 3c 升级重跑：补齐技能与规范，并补登索引
     const upgrade = runScript(INIT, ['--repo', repo, '--home', home], sb);
     assert.equal(upgrade.code, 0, `升级重跑应成功\n${upgrade.out}`);
-    assert.match(upgrade.stdout, /\[merge\].*knowledge\/index\.json.*补登 3 条内置条目/, `应补登 3 条内置条目\n${upgrade.stdout}`);
+    assert.match(upgrade.stdout, /\[merge\].*knowledge[\\/]+index\.json.*补登 3 条内置条目/, `应补登 3 条内置条目\n${upgrade.stdout}`);
 
     const upgraded = readJson(indexPath);
     const ids = upgraded.items.map(x => x.id);
