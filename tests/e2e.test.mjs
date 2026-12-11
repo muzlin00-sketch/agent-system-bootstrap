@@ -1,0 +1,651 @@
+/**
+ * e2e.test.mjs —— 端到端回归测试（零依赖，只用 Node.js 内置的 node:test）。
+ *
+ * 用真实脚本、真实文件系统、真实符号链接跑，覆盖「盘点 → 铺设 → 建链 → 终验」整条链路，
+ * 并用反向用例证明守卫真的会变红——一路绿灯的测试证明不了任何事。
+ *
+ * 隔离原则（任何一条被破坏都会写坏运行者的真实家目录）：
+ *   1. 所有沙盒都在 os.tmpdir() 下新建，结束后 finally 清理；
+ *   2. 所有调用都显式传 --home 与 AGENT_ASSET_HOME=<沙盒家目录>，从不省略它们去依赖默认的 os.homedir()；
+ *   3. Git 全局配置与系统配置在子进程里指向空文件，不读运行者自己的 user.name / hooks / templateDir；
+ *      唯一允许写全局配置的 hook 安装用例，把 HOME 与 GIT_CONFIG_GLOBAL 一起重定向到沙盒再执行。
+ *
+ * 跨平台：不假设有 bash、不写 POSIX 专用命令；Windows 上目录链接退化为 junction 时，
+ * 所有路径断言都走 realpath 比较而不是逐字比较，且只断言「指向本仓库的真源」。
+ *
+ * 运行：node --test tests/e2e.test.mjs      （CI 在 Linux / macOS / Windows × Node 20 / 22 上跑同一份）
+ */
+
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCAN = path.join(ROOT, 'scripts', 'scan-existing.mjs');
+const INIT = path.join(ROOT, 'scripts', 'init-scaffold.mjs');
+const WIN = process.platform === 'win32';
+const NODE = process.execPath;
+
+/** 沿 AGENT_ASSET_HOME / os.homedir 解析里最容易出事的几个变量逐个剔除，保证子进程看到的是沙盒。 */
+const HOME_ENV_KEYS = [
+  'HOME',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'XDG_CONFIG_HOME',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'AGENT_ASSET_HOME',
+  'AGENT_HOST_ROLE',
+];
+
+/**
+ * 建一个完全隔离的沙盒：tmp 根 + 家目录 + 两个 GOPATH 风格的空 Git 全局配置。
+ * 返回的 opts 供 run() 使用；cleanup() 必须在 finally 里调。
+ */
+function sandbox(t, label = 'case') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `asb-${label}-`));
+  const home = path.join(dir, 'home');
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(home, {recursive: true});
+  fs.mkdirSync(repo, {recursive: true});
+  const gitConfig = path.join(dir, 'gitconfig');
+  const emptyConfig = path.join(dir, 'empty-gitconfig');
+  fs.writeFileSync(gitConfig, '', 'utf8');
+  fs.writeFileSync(emptyConfig, '', 'utf8');
+  const env = {};
+  for (const key of Object.keys(process.env)) if (!HOME_ENV_KEYS.includes(key)) env[key] = process.env[key];
+  Object.assign(env, {
+    HOME: home,
+    USERPROFILE: home,
+    AGENT_ASSET_HOME: home,
+    GIT_CONFIG_GLOBAL: emptyConfig,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_COUNT: '0',
+    // 关掉 Git 版本库模板与协议幻觉，避免 subprocess 继承奇怪行为；core.autocrlf 在需要时由用例显式设置。
+    GIT_TEMPLATE_DIR: '',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
+    NO_COLOR: '1',
+    FORCE_COLOR: '0',
+  });
+  // Windows 下 Git for Windows 读家目录时还可能回退到 HOMEDRIVE + HOMEPATH；
+  // 不同步它们，子进程仍可能解析到运行者的真实用户目录。拆成「盘符」+「去掉盘符的相对路径」。
+  if (WIN) {
+    const root = path.parse(home).root; // "C:\" 之类；UNC 路径下是 "\\server\share\"
+    if (/^[A-Za-z]:\\$/.test(root)) {
+      env.HOMEDRIVE = root.replace(/\\$/, ''); // "C:"
+      env.HOMEPATH = home.slice(2); // 保留前导 "\"，与 Windows 惯例一致
+    } else {
+      // UNC 路径没有可拆的盘符：只驱动指向沙盒根，HOMEPATH 指向沙盒本身
+      env.HOMEDRIVE = path.parse(home).root;
+      env.HOMEPATH = home.slice(path.parse(home).root.length);
+    }
+  }
+  const cleanup = () => {
+    try {
+      fs.rmSync(dir, {recursive: true, force: true, maxRetries: 3, retryDelay: 50});
+    } catch {
+      /* 临时目录删不掉不应让测试判红：它已在系统 temp 下 */
+    }
+  };
+  return {dir, home, repo, env, gitConfig, emptyConfig, cleanup};
+}
+
+/** 子进程统一入口：显式一次性传全 env、cwd、超时，返回 {code, stdout, stderr, out}。 */
+function run(file, args, opts) {
+  const r = spawnSync(NODE, [file, ...args], {
+    cwd: opts.cwd,
+    env: opts.env,
+    encoding: 'utf8',
+    timeout: 120000,
+    windowsHide: true,
+  });
+  const stdout = r.stdout || '';
+  const stderr = r.stderr || '';
+  return {code: r.status, signal: r.signal, stdout, stderr, out: `${stdout}\n${stderr}`};
+}
+
+/** 调本仓库的脚本（scan / init-scaffold）。 */
+const runScript = (file, args, opts) => run(file, args, opts);
+/** 调被初始化出来的仓库里的治理工具。 */
+const runTool = (name, args, opts) => run(path.join(opts.repo, 'tools', name), args, {...opts, cwd: opts.repo});
+/** 与 opts 同环境，但把「当前仓库」换成另一个目录（跨仓绑定锁用例）。 */
+const withRepo = (opts, repo) => ({...opts, repo});
+
+/** 建链 + 终验，两步都断言成功，失败时把完整输出带进断言消息。 */
+function linkAndVerify(t, opts, extraLinkArgs = []) {
+  const link = runTool('skill-ctl.mjs', ['link', '--apply', '--home', opts.home, ...extraLinkArgs], opts);
+  assert.equal(link.code, 0, `link --apply 应成功，实际退出码 ${link.code}\n${link.out}`);
+  const verify = runTool('skill-ctl.mjs', ['verify', '--home', opts.home, ...extraLinkArgs], opts);
+  assert.match(verify.stdout, /VERIFY: PASS/, `verify 应 PASS，实际退出码 ${verify.code}\n${verify.out}`);
+  assert.equal(verify.code, 0, `verify 应返回 0到底，实际 ${verify.code}\n${verify.out}`);
+  return {link, verify};
+}
+
+/** 断言 verify 变红：非 0 退出码 + FAIL 结论 + 指定报错片段。 */
+function expectVerifyRed(opts, pattern, why) {
+  const r = runTool('skill-ctl.mjs', ['verify', '--home', opts.home], opts);
+  assert.notEqual(r.code, 0, `${why}：verify 必须返回非 0，实际 ${r.code}\n${r.out}`);
+  assert.match(r.stdout, /VERIFY: FAIL/, `${why}：verify 结论必须是 FAIL\n${r.out}`);
+  assert.match(r.out, pattern, `${why}：报错应包含「${pattern}」\n${r.out}`);
+  return r;
+}
+
+const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+const exists = p => {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** 真实路径（消解 /var → /private/var、junction、8.3 短名等）用于比较，不逐字比字符串。 */
+const realpath = p => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return fs.realpathSync(p);
+  }
+};
+const samePath = (a, b) => path.resolve(realpath(a)).toLowerCase() === path.resolve(realpath(b)).toLowerCase();
+
+const DEFAULT_SKILLS = [
+  'agent-decision-boundary',
+  'architecture-first',
+  'continuous-evolution',
+  'feature-review',
+  'project-doc-system',
+  'registry-first',
+  'skill-authoring',
+  'subagent-collaboration',
+];
+const DEFAULT_DOCS = [
+  'project-doc-system：项目文档体系规范.md',
+  '工程设计与同类根治指南.md',
+  '多代理委托、异源盲审与并发纪律.md',
+  '记忆分层与编写取向.md',
+];
+
+// ================================================================ Test 1 只读扫描
+
+test('Test 1: scan-existing 只读盘点——分叉、同名冲突、跳过内置、凭据只报行号', t => {
+  const sb = sandbox(t, 'scan');
+  try {
+    const {home} = sb;
+    // 假凭据：运行时按规则拼出来，仓库里不出现任何形似真实密钥的字面量（否则会触发推送保护与误报）
+    const FAKE_KEY = `sk-${'FAKE'.toLowerCase()}${'TESTKEY1234567890ABCDEF'}`;
+
+    // 多工具提示词：两份内容不同的实体（分叉）+ 一份链接（已跟随真源）
+    fs.mkdirSync(path.join(home, '.codex'), {recursive: true});
+    fs.mkdirSync(path.join(home, '.claude'), {recursive: true});
+    fs.mkdirSync(path.join(home, '.dsh'), {recursive: true});
+    fs.writeFileSync(path.join(home, '.codex', 'AGENTS.md'), `# Codex 全局规则\n第二行说明\n ENDPOINT: ${FAKE_KEY}\n`, 'utf8');
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# Claude 全局规则\n内容与 Codex 不同\n', 'utf8');
+    const realPrompt = path.join(home, '.dsh', 'AGENTS.md');
+    fs.writeFileSync(realPrompt, '# DSH 规则（真源）\n', 'utf8');
+    // 顶层 AGENTS.md 是链接，不是副本。
+    // Windows 非管理员且未开开发者模式时文件 symlink 会抛 EPERM：此时跳过这条断言，
+    // 改由下方「目录 junction」用例覆盖链接识别（junction 建目录链接不需要特殊权限）。
+    let fileLink = true;
+    try {
+      fs.symlinkSync(realPrompt, path.join(home, 'AGENTS.md'), 'file');
+    } catch (e) {
+      if (process.platform === 'win32' && (e.code === 'EPERM' || e.code === 'EACCES')) {
+        fileLink = false;
+        fs.writeFileSync(path.join(home, 'AGENTS.md'), '# DSH 规则（真源）\n', 'utf8');
+        console.warn(`[skip] Windows 文件符号链接不可用（${e.code}）：改用 junction 用例覆盖链接识别`);
+      } else throw e;
+    }
+    // 目录链接：POSIX 用 dir 链接，Windows 用 junction（无需管理员权限）
+    const dirTarget = path.join(home, '.dsh', 'skills');
+    fs.mkdirSync(path.join(dirTarget, 'linked-skill'), {recursive: true});
+    fs.writeFileSync(path.join(dirTarget, 'linked-skill', 'SKILL.md'), '# 通过链接可见的技能\n', 'utf8');
+    fs.mkdirSync(path.join(home, '.codex', 'skills'), {recursive: true});
+    fs.symlinkSync(dirTarget, path.join(home, '.codex', 'skills', 'linked-skill'), WIN ? 'junction' : 'dir');
+
+    // 同名技能：codex 与 claude 都有 legacy-skill，但内容不同（跨工具冲突）
+    for (const [tool, text] of [
+      ['.codex', '# legacy-skill\n版本 A\n'],
+      ['.claude', '# legacy-skill\n版本 B 不同\n'],
+    ]) {
+      fs.mkdirSync(path.join(home, tool, 'skills', 'legacy-skill'), {recursive: true});
+      fs.writeFileSync(path.join(home, tool, 'skills', 'legacy-skill', 'SKILL.md'), text, 'utf8');
+    }
+    // 工具内置条目：必须跳过，不能计成「只出现在一处的旧技能」
+    fs.mkdirSync(path.join(home, '.codex', 'skills', '.system'), {recursive: true});
+    fs.writeFileSync(path.join(home, '.codex', 'skills', '.system', 'SKILL.md'), '# builtin\n', 'utf8');
+
+    // 只读：记录扫描前的整棵目录树快照
+    const snapshot = () => {
+      const rows = [];
+      const walk = d => {
+        for (const e of fs.readdirSync(d, {withFileTypes: true}).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+          const p = path.join(d, e.name);
+          const st = fs.lstatSync(p);
+          rows.push(`${path.relative(home, p)}|${st.isSymbolicLink() ? `l>${fs.readlinkSync(p)}` : st.isDirectory() ? 'd' : 'f'}|${st.mtimeMs}`);
+          if (e.isDirectory() && !e.isSymbolicLink()) walk(p);
+        }
+      };
+      walk(home);
+      return rows.join('\n');
+    };
+    const before = snapshot();
+
+    const human = runScript(SCAN, ['--home', home], sb);
+    assert.equal(human.code, 0, `扫描应成功（问题是给人看的产出，不是错误）\n${human.out}`);
+    assert.equal(human.stderr.trim(), '', `干净扫描不应写 stderr\n${human.stderr}`);
+
+    // 1a 提示词分叉：两份不同内容的实体必须被判为 diverged
+    assert.match(human.stdout, /✗ 分叉：/, `应报出提示词分叉\n${human.stdout}`);
+    assert.match(human.stdout, /\.codex\/AGENTS\.md/, '分叉明细应列出 codex 入口');
+    assert.match(human.stdout, /\.claude\/CLAUDE\.md/, '分叉明细应列出 claude 入口');
+    // 链接入口应被识别为「已链接」而不是副本
+    if (fileLink) {
+      assert.match(human.stdout, /→ 已链接：AGENTS\.md/, `顶层 AGENTS.md 应识别为链接\n${human.stdout}`);
+    }
+    // 目录链接（POSIX dir / Windows junction）必须是活链接，且不能被算成实体副本
+    assert.match(human.stdout, /linked-skill\s+\[链接 → /, `目录链接应识别为链接而非实体\n${human.stdout}`);
+    // 按工具分段核对：.codex 名下这一条是链接，.dsh 名下那一份才是实体真源
+    const codexBlock = human.stdout.split('- codex     .codex/skills')[1]?.split('  - claude')[0] || '';
+    assert.match(codexBlock, /linked-skill\s+\[链接 → /, `.codex/skills/linked-skill 必须是链接\n${codexBlock}`);
+    assert.doesNotMatch(codexBlock, /linked-skill\s+\[实体/, `.codex/skills/linked-skill 不得被当成实体\n${codexBlock}`);
+
+    // 1b 同名技能跨工具冲突：legacy-skill（实体 A vs 实体 B）与 linked-skill（链接 vs .dsh 实体）各一组
+    assert.match(human.stdout, /同名技能跨工具冲突：2/, `应报出 2 组同名冲突\n${human.stdout}`);
+    // 1c 内置 .system 被跳过
+    assert.match(human.stdout, /跳过内置 \.system/, `应明示跳过了 .system\n${human.stdout}`);
+    assert.match(human.stdout, /工具内置条目（已跳过）：1/, `内置条目计数应为 1\n${human.stdout}`);
+
+    // 1d 凭据：只报行号与类型
+    assert.match(human.stdout, /疑似硬编码凭据：1/, `应报出 1 处凭据\n${human.stdout}`);
+    assert.match(human.stdout, /疑似凭据 1 处：第 3 行 openai-style-key/, `凭据应只报第 3 行与类型\n${human.stdout}`);
+
+    // 1e 明文零泄漏：人读格式与 JSON 都不得出现密钥片段
+    const json = runScript(SCAN, ['--home', home, '--json'], sb);
+    assert.equal(json.code, 0, `JSON 扫描应成功\n${json.out}`);
+    for (const [label, text] of [
+      ['人读输出', human.stdout + human.stderr],
+      ['JSON 输出', json.stdout + json.stderr],
+    ]) {
+      assert.ok(!text.includes(FAKE_KEY), `${label}泄漏了凭据明文`);
+      assert.ok(!text.includes('TESTKEY1234567890'), `${label}泄漏了凭据明文片段`);
+    }
+
+    // 1f JSON 结构可被机读消费
+    const report = JSON.parse(json.stdout);
+    assert.equal(report.schema, 'agent-system-scan/1');
+    assert.equal(report.summary.promptDiverged, true, 'summary.promptDiverged 应为 true');
+    assert.equal(report.summary.skillConflicts, 2, 'summary.skillConflicts 应为 2（legacy-skill 与 linked-skill）');
+    assert.equal(report.summary.builtinSkipped, 1, 'summary.builtinSkipped 应为 1');
+    assert.equal(report.summary.secretHits, 1, 'summary.secretHits 应为 1');
+    assert.deepEqual(report.secrets.map(s => [s.file, s.line, s.type]), [[path.join('.codex', 'AGENTS.md'), 3, 'openai-style-key']]);
+    assert.ok(!/版本 A|版本 B/.test(json.stdout) || report.skillConflicts === 1, '冲突明细不应把技能正文漏出来');
+
+    // 1g 只读：扫描不创建、不修改、不删除任何东西
+    assert.equal(snapshot(), before, '扫描器必须是零副作用：目录、链接、mtime 都不应变');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+// ================================================================ Test 2 完整模式全链路
+
+test('Test 2: 完整模式——8 技能 + 4 规范 → 安全备份建链 → VERIFY: PASS', t => {
+  const sb = sandbox(t, 'full');
+  try {
+    const {home, repo} = sb;
+    // 预置真实存量：同名的实体技能、旧提示词实体，都必须在建链时被备份而不是被删除
+    fs.mkdirSync(path.join(home, '.codex', 'skills', 'feature-review'), {recursive: true});
+    fs.writeFileSync(path.join(home, '.codex', 'skills', 'feature-review', 'SKILL.md'), '# 旧版 feature-review\n原始内容必须留档\n', 'utf8');
+    fs.mkdirSync(path.join(home, '.claude'), {recursive: true});
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# 旧的 Claude 全局提示词\n', 'utf8');
+    const legacyPrompt = fs.readFileSync(path.join(home, '.codex', 'skills', 'feature-review', 'SKILL.md'), 'utf8');
+    const legacyClaude = fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8');
+
+    // 2a 默认完整模式
+    const init = runScript(INIT, ['--repo', repo, '--home', home], sb);
+    assert.equal(init.code, 0, `init-scaffold 应成功\n${init.out}`);
+    assert.match(init.stdout, /模式：完整底座（8 个技能 \+ 4 篇规范）/, `应明示装了完整底座\n${init.stdout}`);
+
+    const skills = fs.readdirSync(path.join(repo, 'skills'), {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name).sort();
+    assert.deepEqual(skills, DEFAULT_SKILLS, '完整模式必须装齐 8 个核心技能');
+    for (const name of DEFAULT_SKILLS) {
+      assert.ok(exists(path.join(repo, 'skills', name, 'SKILL.md')), `缺 ${name}/SKILL.md`);
+      assert.ok(exists(path.join(repo, 'skills', name, 'agents', 'openai.yaml')), `缺 ${name}/agents/openai.yaml（中文元数据）`);
+    }
+    const docFiles = [];
+    for (const cat of fs.readdirSync(path.join(repo, 'knowledge'), {withFileTypes: true}).filter(e => e.isDirectory())) {
+      for (const f of fs.readdirSync(path.join(repo, 'knowledge', cat.name))) if (f.endsWith('.md') && f !== 'README.md') docFiles.push(f);
+    }
+    assert.deepEqual(docFiles.sort(), DEFAULT_DOCS.map(s => s.split('：').pop()).sort(), '完整模式必须装齐 4 篇基石规范');
+    const gov = readJson(path.join(repo, 'config', 'governance.json')).governance;
+    assert.equal(gov.maxAgentsChars, 12288, 'AGENTS.md 预算默认应为 12288');
+
+    // 2b 建链：实体入口与同名实体技能一律备份为 .bak-<时间戳>
+    const link = runTool('skill-ctl.mjs', ['link', '--apply', '--home', home], sb);
+    assert.equal(link.code, 0, `link --apply 应成功\n${link.out}`);
+
+    const backs = p => {
+      const dir = path.dirname(p);
+      const base = path.basename(p);
+      return exists(dir) ? fs.readdirSync(dir).filter(x => x.startsWith(`${base}.bak-`)) : [];
+    };
+    const codexBackups = backs(path.join(home, '.codex', 'skills', 'feature-review'));
+    assert.equal(codexBackups.length, 1, `.codex/skills/feature-review 原目录应备份为一份 .bak-*，实际 ${codexBackups.length}`);
+    assert.match(codexBackups[0], /^feature-review\.bak-\d{8}-\d{6}/, `备份名应为 .bak-<时间戳>：${codexBackups[0]}`);
+    assert.equal(
+      fs.readFileSync(path.join(home, '.codex', 'skills', codexBackups[0], 'SKILL.md'), 'utf8'),
+      legacyPrompt,
+      '备份里的内容必须与原文件逐字一致（只改名，绝不删除或改写）',
+    );
+    const claudeBackups = backs(path.join(home, '.claude', 'CLAUDE.md'));
+    assert.equal(claudeBackups.length, 1, '旧 CLAUDE.md 应备份为一份 .bak-*');
+    assert.equal(fs.readFileSync(path.join(home, '.claude', claudeBackups[0]), 'utf8'), legacyClaude, '备份的 CLAUDE.md 必须与原文一致');
+
+    // 建链后每个入口都应指向本仓库真源
+    assert.ok(samePath(path.join(home, '.codex', 'AGENTS.md'), path.join(repo, 'AGENTS.md')), '.codex/AGENTS.md 应指向仓库 AGENTS.md');
+    assert.ok(samePath(path.join(home, '.claude', 'CLAUDE.md'), path.join(repo, 'AGENTS.md')), '.claude/CLAUDE.md 应指向仓库 AGENTS.md');
+    assert.ok(samePath(path.join(home, '.codex', 'skills', 'feature-review'), path.join(repo, 'skills', 'feature-review')), '同名技能应改指仓库真源');
+    for (const name of DEFAULT_SKILLS) {
+      assert.ok(samePath(path.join(home, '.agents', 'skills', name), path.join(repo, 'skills', name)), `.agents/skills/${name} 应指向仓库`);
+    }
+
+    // 2c 终验 PASS
+    const verify = runTool('skill-ctl.mjs', ['verify', '--home', home], sb);
+    assert.match(verify.stdout, /VERIFY: PASS/, `verify 应 PASS\n${verify.out}`);
+    assert.equal(verify.code, 0, `verify 应返回 0\n${verify.out}`);
+    // 三个工具目录（.agents / .codex / .claude）各挂 8 个技能 = 24 项链接
+    assert.match(verify.stdout, /✓ 链接状态：入口与 24 项技能链接全部指向仓库/, '应报告 24 项技能链接就绪');
+
+    // 2d 本机配置登记了真源仓库（绑定凭据），且是按键合并写出来的
+    const local = readJson(path.join(home, '.agents', 'config', 'local.json'));
+    assert.ok(samePath(local.paths.assetRepo, repo), `local.json 应登记 paths.assetRepo=${repo}`);
+
+    // 2e 幂等：再跑一次 init 全部跳过，再跑一次 link 不产生新备份
+    const reinit = runScript(INIT, ['--repo', repo, '--home', home], sb);
+    assert.equal(reinit.code, 0, `重复 init 应成功\n${reinit.out}`);
+    const relay = runTool('skill-ctl.mjs', ['link', '--apply', '--home', home], sb);
+    assert.equal(relay.code, 0, `重复 link 应成功\n${relay.out}`);
+    assert.equal(backs(path.join(home, '.claude', 'CLAUDE.md')).length, 1, '重复建链不应再产生备份（已就绪即跳过）');
+    assert.equal(backs(path.join(home, '.codex', 'skills', 'feature-review')).length, 1, '重复建链不应再产生备份');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+// ================================================================ Test 3 极简 → 升级补齐
+
+test('Test 3: --minimal 极简 → 升级补齐完整模式，用户自定义条目不丢失', t => {
+  const sb = sandbox(t, 'minimal');
+  try {
+    const {home, repo} = sb;
+    fs.mkdirSync(path.join(home, '.codex'), {recursive: true});
+
+    // 3a 极简：只有 skill-authoring + 1 篇基础规范
+    const init = runScript(INIT, ['--repo', repo, '--home', home, '--minimal'], sb);
+    assert.equal(init.code, 0, `--minimal 应成功\n${init.out}`);
+    assert.match(init.stdout, /模式：--minimal/, `应明示极简模式\n${init.stdout}`);
+    assert.deepEqual(
+      fs.readdirSync(path.join(repo, 'skills'), {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name),
+      ['skill-authoring'],
+      '极简模式只装 skill-authoring',
+    );
+    const minimalIndex = readJson(path.join(repo, 'knowledge', 'index.json'));
+    assert.equal(minimalIndex.items.length, 1, '极简模式只登记 1 篇规范');
+    // 不留死链：极简模式下 AGENTS.md 不应出现扩展技能的路由行
+    const minimalAgents = fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8');
+    for (const name of DEFAULT_SKILLS.filter(n => n !== 'skill-authoring')) {
+      assert.ok(!minimalAgents.includes(`skills/${name}/SKILL.md`), `极简模式 AGENTS.md 不应引用未安装的 ${name}`);
+    }
+    // 先建链并终验：极简态本身必须是绿的
+    linkAndVerify(t, sb);
+
+    // 3b 用户自己登记一条知识条目 + 写文档（升级时这条必须原样保留）
+    const indexPath = path.join(repo, 'knowledge', 'index.json');
+    const index = readJson(indexPath);
+    const mine = {
+      id: 'local.spec.my-own-note',
+      title: '我自己的规范',
+      path: 'knowledge/通用规范/我自己的规范.md',
+      category: '通用规范',
+      kind: 'spec',
+      authority: 'canonical',
+      scope: 'shared',
+      status: 'active',
+      summary: '用户自己写的一条规范，用于验证升级补齐全套时不丢失既有条目。',
+      updatedAt: '2026-01-01',
+    };
+    index.items.push(mine);
+    fs.writeFileSync(indexPath, `${JSON.stringify(index, null, 2)}\n`, 'utf8');
+    fs.writeFileSync(path.join(repo, 'knowledge', '通用规范', '我自己的规范.md'), '# 我自己的规范\n\n正文。\n', 'utf8');
+
+    // 3c 升级重跑：补齐技能与规范，并补登索引
+    const upgrade = runScript(INIT, ['--repo', repo, '--home', home], sb);
+    assert.equal(upgrade.code, 0, `升级重跑应成功\n${upgrade.out}`);
+    assert.match(upgrade.stdout, /\[merge\].*knowledge\/index\.json.*补登 3 条内置条目/, `应补登 3 条内置条目\n${upgrade.stdout}`);
+
+    const upgraded = readJson(indexPath);
+    const ids = upgraded.items.map(x => x.id);
+    assert.ok(ids.includes(mine.id), '升级后用户自定义条目必须还在');
+    assert.deepEqual(upgraded.items.find(x => x.id === mine.id), mine, '用户条目必须逐字保留');
+    for (const id of ['general.spec.project-doc-system', 'general.method.multi-agent-review', 'engineering.method.root-cause']) {
+      assert.ok(ids.includes(id), `升级后应补登内置条目 ${id}`);
+    }
+    assert.equal(new Set(ids).size, ids.length, '索引 id 不应重复');
+    // 补登条目指向的文档必须真的落地（否则立刻变成孤儿/缺文件）
+    for (const item of upgraded.items) {
+      assert.ok(exists(path.join(repo, item.path)), `索引条目 ${item.id} 指向的文档不存在：${item.path}`);
+    }
+    const skillDirs = fs.readdirSync(path.join(repo, 'skills'), {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name).sort();
+    assert.deepEqual(skillDirs, DEFAULT_SKILLS, '升级后必须补齐 8 个核心技能');
+
+    // 3d --force 刷新 AGENTS.md 路由表；原文件备份，用户条目依旧保留
+    const force = runScript(INIT, ['--repo', repo, '--home', home, '--force'], sb);
+    assert.equal(force.code, 0, `--force 重跑应成功\n${force.out}`);
+    assert.ok(fs.readdirSync(repo).some(x => /^AGENTS\.md\.bak-\d{8}-\d{6}$/.test(x)), '--force 覆盖前应备份 AGENTS.md');
+    const forcedIds = readJson(indexPath).items.map(x => x.id);
+    assert.ok(forcedIds.includes(mine.id), '--force 覆盖索引时不得冲掉用户条目');
+    const forcedAgents = fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8');
+    for (const name of DEFAULT_SKILLS.filter(n => n !== 'skill-authoring')) {
+      assert.ok(forcedAgents.includes(`skills/${name}/SKILL.md`), `--force 后路由表应补上 ${name}`);
+    }
+
+    // 3e 升级后重新建链 + 终验必须 PASS
+    //    --force 的备份是本次用例自己造出来的：守卫会把仓库内的 .bak-* 判为残留物（这是正确的），
+    //    所以先把这次产生的备份移出仓库（移到沙盒 tmp 根，等同用户自己归档），再终验。
+    let moved = 0;
+    const evacuate = d => {
+      for (const e of fs.readdirSync(d, {withFileTypes: true})) {
+        const from = path.join(d, e.name);
+        if (e.isDirectory()) {
+          if (e.name !== '.git') evacuate(from);
+        } else if (/\.bak-\d{8}-\d{6}$/.test(e.name)) {
+          fs.renameSync(from, path.join(sb.dir, `evacuated-${moved++}-${e.name}`));
+        }
+      }
+    };
+    evacuate(repo);
+    assert.ok(moved > 0, '--force 应留下备份放在这里验证『移出后绿、不移出红』');
+    assert.ok(!fs.readdirSync(repo).some(x => x.includes('.bak-')), '移出后仓库根不应残留备份文件');
+    linkAndVerify(t, sb);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+// ================================================================ Test 4 自定义分类 + 真源直驻 + 绑定锁
+
+test('Test 4: 自定义分类 / 真源直驻不 ELOOP / 跨仓绑定锁拒绝改绑', t => {
+  const sb = sandbox(t, 'custom');
+  try {
+    const {home} = sb;
+    fs.mkdirSync(path.join(home, '.codex'), {recursive: true});
+    const repo = path.join(sb.dir, 'repo-custom');
+
+    // 4a 自定义分类：分类表、索引分类、物理目录三者必须自洽，且整个仓库能通过终验
+    const init = runScript(INIT, ['--repo', repo, '--home', home, '--categories', '规范,研发'], sb);
+    assert.equal(init.code, 0, `自定义分类初始化应成功\n${init.out}`);
+    const cats = readJson(path.join(repo, 'config', 'categories.json')).categories;
+    assert.deepEqual(Object.keys(cats), ['规范', '研发'], `分类表应以 --categories 为准，实际 ${JSON.stringify(Object.keys(cats))}`);
+    const index = readJson(path.join(repo, 'knowledge', 'index.json'));
+    for (const item of index.items) {
+      assert.ok(['规范', '研发'].includes(item.category), `索引条目 ${item.id} 的分类 ${item.category} 不在自定义分类里`);
+      assert.ok(exists(path.join(repo, item.path)), `索引条目 ${item.id} 的文档路径不存在：${item.path}`);
+    }
+    assert.ok(exists(path.join(repo, 'knowledge', '研发')), '应创建第二个分类目录');
+    linkAndVerify(t, withRepo(sb, repo), ['--check-links']);
+
+    // 4b 真源直驻：仓库根就是 ~/.agents。一个家目录只能绑定一个真源仓库，所以单独开一个沙盒测。
+    const r2 = sandbox(t, 'resident');
+    try {
+      const rh = r2.home;
+      fs.mkdirSync(path.join(rh, '.codex'), {recursive: true});
+      const resident = path.join(rh, '.agents');
+      fs.mkdirSync(resident, {recursive: true});
+      const initResident = runScript(INIT, ['--repo', resident, '--home', rh], r2);
+      assert.equal(initResident.code, 0, `真源直驻初始化应成功\n${initResident.out}`);
+      assert.match(initResident.stdout, /真源直驻/, '应提示这是真源直驻模式');
+      const residentOpts = withRepo(r2, resident);
+      const resLink = runTool('skill-ctl.mjs', ['link', '--apply', '--home', rh], residentOpts);
+      assert.equal(resLink.code, 0, `真源直驻建链应成功\n${resLink.out}`);
+      assert.match(resLink.stdout, /位于真源仓库内，无需建链/, '直驻入口应被识别为「无需建链」');
+      // 自指链接在 macOS / Linux 上会直接变成 ELOOP，在 Windows 上会解析成自己：两种都是错的
+      assert.ok(!fs.lstatSync(path.join(resident, 'AGENTS.md')).isSymbolicLink(), '直驻时 AGENTS.md 绝不能被换成链接（自指即 ELOOP）');
+      assert.ok(!fs.lstatSync(path.join(resident, 'skills', 'skill-authoring')).isSymbolicLink(), '直驻时技能目录绝不能被换成自指链接');
+      assert.equal(fs.readdirSync(resident).filter(x => x.startsWith('AGENTS.md.bak-')).length, 0, '直驻时不得把自己备份成 .bak');
+      // 其他工具入口仍应正常建链
+      assert.ok(samePath(path.join(rh, '.codex', 'AGENTS.md'), path.join(resident, 'AGENTS.md')), '.codex/AGENTS.md 应指向直驻真源');
+      const resVerify = runTool('skill-ctl.mjs', ['verify', '--home', rh, '--check-links'], residentOpts);
+      assert.match(resVerify.stdout, /VERIFY: PASS/, `真源直驻终验应 PASS\n${resVerify.out}`);
+      assert.ok(!/ELOOP/i.test(resVerify.out), '不应出现 ELOOP 自链错误');
+    } finally {
+      r2.cleanup();
+    }
+
+    // 4c 跨仓绑定锁：本家目录已绑定 repo-custom；另建一个仓库，未经 --force-rebind 必须拒绝改绑
+    const bound = readJson(path.join(home, '.agents', 'config', 'local.json')).paths.assetRepo;
+    assert.ok(samePath(bound, repo), '前置条件：家目录应已绑定 repo-custom');
+    const entry = path.join(home, '.codex', 'AGENTS.md');
+    assert.ok(samePath(entry, path.join(repo, 'AGENTS.md')), '前置条件：.codex 入口应指向 repo-custom');
+
+    const other = path.join(sb.dir, 'repo-other');
+    const initOther = runScript(INIT, ['--repo', other, '--home', home], sb);
+    assert.equal(initOther.code, 0, `第二仓库初始化应成功\n${initOther.out}`);
+    // 按键合并不得改写已有键：绑定必须仍是 repo-custom，否则绑定锁形同虚设
+    const afterOtherInit = readJson(path.join(home, '.agents', 'config', 'local.json')).paths.assetRepo;
+    assert.ok(samePath(afterOtherInit, repo), `init 按键合并不得改写已有的 paths.assetRepo（实际 ${afterOtherInit}）`);
+
+    const otherOpts = withRepo(sb, other);
+    const refused = runTool('skill-ctl.mjs', ['link', '--apply', '--home', home], otherOpts);
+    assert.notEqual(refused.code, 0, `绑定不符时必须拒绝建链，实际退出码 ${refused.code}\n${refused.out}`);
+    assert.match(refused.stdout + refused.stderr, /已绑定另一真源仓库/, `应明说家目录已绑定别的仓库\n${refused.out}`);
+    assert.match(refused.out, /--force-rebind/, '应提示确需切换绑定加 --force-rebind');
+    assert.ok(samePath(entry, path.join(repo, 'AGENTS.md')), '被拒绝后 .codex 入口不得被改绑到第二个仓库');
+
+    // 预览（不带 --apply）不落盘，但要把「会被拒绝」说出来
+    const preview = runTool('skill-ctl.mjs', ['link', '--home', home], otherOpts);
+    assert.equal(preview.code, 0, `预览不应失败\n${preview.out}`);
+    assert.match(preview.stdout, /--apply 会被拒绝/, '预览应提示 --apply 会被拒绝');
+    assert.ok(samePath(entry, path.join(repo, 'AGENTS.md')), '预览不得改绑任何入口');
+
+    // 显式 --force-rebind 才允许切换，切换后入口指向新仓库
+    const rebind = runTool('skill-ctl.mjs', ['link', '--apply', '--home', home, '--force-rebind'], otherOpts);
+    assert.equal(rebind.code, 0, `--force-rebind 应允许切换\n${rebind.out}`);
+    assert.match(rebind.stdout, /--force-rebind 改绑/, '应打印改绑提示');
+    assert.ok(samePath(entry, path.join(other, 'AGENTS.md')), '改绑后 .codex 入口应指向第二仓库');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+// ================================================================ Test 5 守卫反向证伪
+
+test('Test 5: 守卫反向证伪——超预算 / 缺元数据 / 孤儿文档 / 未建链技能 / 已跟踪私有技能都必须变红', t => {
+  const sb = sandbox(t, 'guard');
+  try {
+    const {home, repo} = sb;
+    fs.mkdirSync(path.join(home, '.codex'), {recursive: true});
+    const init = runScript(INIT, ['--repo', repo, '--home', home], sb);
+    assert.equal(init.code, 0, `初始化应成功\n${init.out}`);
+    // 基线必须先是绿的，否则下面的「变红」证明不了任何事
+    linkAndVerify(t, sb);
+
+    const restore = (file, original) => fs.writeFileSync(file, original, 'utf8');
+    const agentsPath = path.join(repo, 'AGENTS.md');
+    const agentsOriginal = fs.readFileSync(agentsPath, 'utf8');
+
+    // 5a 超字符预算
+    const govPath = path.join(repo, 'config', 'governance.json');
+    const govOriginal = fs.readFileSync(govPath, 'utf8');
+    const gov = JSON.parse(govOriginal);
+    gov.governance.maxAgentsChars = 200;
+    fs.writeFileSync(govPath, `${JSON.stringify(gov, null, 2)}\n`, 'utf8');
+    expectVerifyRed(sb, /AGENTS\.md 超预算：\d+ \/ 200 字符/, 'AGENTS.md 超过字符预算');
+    restore(govPath, govOriginal);
+    linkAndVerify(t, sb); // 还原后必须回到绿
+
+    // 5b 缺 agents/openai.yaml（中文元数据）
+    const yamlPath = path.join(repo, 'skills', 'registry-first', 'agents', 'openai.yaml');
+    const yamlOriginal = fs.readFileSync(yamlPath, 'utf8');
+    fs.rmSync(yamlPath);
+    expectVerifyRed(sb, /缺少技能元数据：skills\/registry-first\/agents\/openai\.yaml/, '技能缺 openai.yaml');
+    restore(yamlPath, yamlOriginal);
+    linkAndVerify(t, sb);
+
+    // 5c 未登记的孤儿知识文档
+    fs.writeFileSync(path.join(repo, 'knowledge', '通用规范', '未登记草稿.md'), '# 未登记草稿\n\n随手记的东西。\n', 'utf8');
+    expectVerifyRed(sb, /知识库孤儿文档：knowledge\/通用规范\/未登记草稿\.md/, '存在未登记的知识文档');
+    fs.rmSync(path.join(repo, 'knowledge', '通用规范', '未登记草稿.md'));
+    linkAndVerify(t, sb);
+
+    // 5d 新建技能但没建链：技能在仓库里，各工具目录看不见它
+    const created = runTool('skill-ctl.mjs', ['new', 'unlinked-skill', '--scope', 'universal', '--home', home], sb);
+    assert.equal(created.code, 0, `new 应成功\n${created.out}`);
+    expectVerifyRed(sb, /unlinked-skill/, '新建技能未建链');
+    assert.match(runTool('skill-ctl.mjs', ['verify', '--home', home], sb).stdout, /技能链接未就绪/, '应指出技能链接未就绪');
+    fs.rmSync(path.join(repo, 'skills', 'unlinked-skill'), {recursive: true, force: true});
+    linkAndVerify(t, sb);
+
+    // 5e 私有技能已被 git add：.gitignore 对已跟踪文件无效，必须拦下
+    const priv = runTool('skill-ctl.mjs', ['new', 'secret-thing', '--scope', 'private', '--home', home], sb);
+    assert.equal(priv.code, 0, `私有技能应能新建\n${priv.out}`);
+    assert.match(fs.readFileSync(path.join(repo, '.gitignore'), 'utf8'), /^skills\/secret-thing\/$/m, '私有技能应自动加入 .gitignore', 'm');
+    // 补齐占位符，避免「占位符」这一无关错误干扰本条判据
+    const privMd = path.join(repo, 'skills', 'secret-thing', 'SKILL.md');
+    const privYaml = path.join(repo, 'skills', 'secret-thing', 'agents', 'openai.yaml');
+    fs.writeFileSync(privMd, fs.readFileSync(privMd, 'utf8').replace(/<一句话写清：什么任务用它、什么情况不用>/, '本机私有技能，用于验证守卫能拦住已被跟踪的私有内容。').replace(/# <中文显示名>/, '# 私有草稿').replace(/<[^>\n]+>/g, '本地校验'), 'utf8');
+    fs.writeFileSync(privYaml, fs.readFileSync(privYaml, 'utf8').replace(/<中文显示名>/, '私有草稿').replace(/<一句话中文简介：做什么、什么时候用>/, '校验私有技能追踪状态'), 'utf8');
+    // 私有技能只进 .agents 总库；这里只关心「已跟踪」的判据，其余错误与它无关
+    runTool('skill-ctl.mjs', ['link', '--apply', '--home', home], sb);
+    const git = (args, extraEnv = {}) =>
+      spawnSync('git', ['-C', repo, '-c', 'core.autocrlf=false', ...args], {
+        env: {...sb.env, ...extraEnv},
+        encoding: 'utf8',
+        timeout: 120000,
+        windowsHide: true,
+      });
+    const gitAdd = git(['add', '-f', '--', 'skills/secret-thing']);
+    assert.equal(gitAdd.status, 0, `git add -f 应成功（验证已跟踪状态）\n${gitAdd.stderr}`);
+    const tracked = git(['ls-files', '--', 'skills/secret-thing']).stdout.trim();
+    assert.ok(tracked.includes('SKILL.md'), '前置条件：私有技能应已被 Git 跟踪');
+    expectVerifyRed(sb, /私有技能 skills\/secret-thing 仍被 Git 跟踪/, '私有技能已被 git add');
+    // 取消跟踪后应回到绿
+    const rmCached = git(['rm', '--cached', '-r', '-q', '--', 'skills/secret-thing']);
+    assert.equal(rmCached.status, 0, `git rm --cached 应成功\n${rmCached.stderr}`);
+    const afterUntrack = runTool('skill-ctl.mjs', ['verify', '--home', home], sb);
+    assert.match(afterUntrack.stdout, /VERIFY: PASS/, `取消跟踪后应恢复 PASS\n${afterUntrack.out}`);
+    fs.rmSync(path.join(repo, 'skills', 'secret-thing'), {recursive: true, force: true});
+
+    // 兜底：还原所有被改的文件后终验必须回到绿
+    assert.equal(fs.readFileSync(agentsPath, 'utf8'), agentsOriginal, 'AGENTS.md 不应被测试改动');
+    linkAndVerify(t, sb);
+  } finally {
+    sb.cleanup();
+  }
+});

@@ -1,0 +1,17 @@
+# 这是本开源仓库自己的忽略规则；生成物模板在 templates/gitignore.tmpl
+
+# 系统与编辑器残留
+.DS_Store
+Thumbs.db
+
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 备份与临时文件（脚本一律就地改名为 *.bak-<时间戳>，它们只属于本机）
+*.bak
+*.bak-*
+*.tmp
+
+# 发布压缩包（由 Release 流水线构建，不入版本库）
+*.zip

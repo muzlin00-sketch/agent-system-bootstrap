@@ -1,0 +1,71 @@
+name: Release
+
+# 版本发布：打 vX.Y.Z tag 触发，跑完自检后打包并发布到 GitHub Releases。
+#
+# 安全基线（对齐通用开源加固规范）：
+#   1. 顶层权限置空，release job 只给 contents: write（发布 Release 必需的最小权限）；
+#   2. 第三方 Action 全部锁定完整 40 位 commit SHA，并关闭凭据持久化；
+#   3. 不引入任何第三方 Release Action —— 发布用 runner 预装的 gh CLI，减少供应链面；
+#   4. 不执行 npm ci / npm install（本仓库零依赖）。
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions: {}
+
+jobs:
+  release:
+    name: build and publish ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Syntax check
+        run: node scripts/check-syntax.mjs
+
+      - name: Unit and end-to-end tests
+        run: npm test
+
+      # 打包到系统临时目录（runner 上就是 /tmp），只收 SKILL.md / agents / references /
+      # scripts / templates / LICENSE / README.md，外加生成的 SHA256SUMS；
+      # 不含 .git、tests、.github。zip 顶层目录为 agent-system-bootstrap/，解压即得技能目录。
+      - name: Package skill archive
+        run: |
+          STAGE="${RUNNER_TEMP:-/tmp}/release"
+          mkdir -p "$STAGE"
+          node scripts/package-release.mjs --out "$STAGE"
+          test -f "$STAGE/agent-system-bootstrap.zip"
+          test -f "$STAGE/agent-system-bootstrap.zip.sha256"
+          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          TAG="$GITHUB_REF_NAME"
+          ASSETS=(
+            "$STAGE/agent-system-bootstrap.zip"
+            "$STAGE/agent-system-bootstrap.zip.sha256"
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，仅覆盖产物"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --generate-notes \
+              "${ASSETS[@]}"
+          fi

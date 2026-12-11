@@ -1,0 +1,48 @@
+name: CI
+
+# 安全基线（对齐通用开源加固规范）：
+#   1. 顶层权限置空，只在需要的 job 上按需给最小权限；
+#   2. 第三方 Action 全部锁定完整 40 位 commit SHA，不用移动 tag；
+#   3. 不执行 npm install（本仓库零依赖），减少供应链面。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node-version }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node-version: ['18', '20', '22']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      # 语法检查：scripts/ 与 templates/ 下的 ESM 全部按模块语法解析一遍。
+      # 不用 `node --check <file>`：模板是 .mjs.tmpl，直接检查会以未知后缀失败；脚本内部改为从 stdin 喂给
+      # `node --check --input-type=module`，不依赖 bash 通配、不需要实验性开关，三平台行为一致。
+      - name: Syntax check
+        run: node scripts/check-syntax.mjs
+
+      - name: Unit and end-to-end tests
+        run: node --test tests/e2e.test.mjs
