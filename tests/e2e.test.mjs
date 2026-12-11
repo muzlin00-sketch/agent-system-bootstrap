@@ -649,3 +649,175 @@ test('Test 5: 守卫反向证伪——超预算 / 缺元数据 / 孤儿文档 / 
     sb.cleanup();
   }
 });
+
+// ================================================================ Test 6 生态可见性清单的一致性
+
+/**
+ * 各生态清单共用的版本号真源。任何一处漏改都会在发版时把某个客户端卡在旧版本上，
+ * 而磁盘上不会有任何报错——正是 registry-first 要消灭的那种「同一份清单散在多处」。
+ */
+const VERSION_MANIFESTS = [
+  {file: 'package.json', read: j => j.version},
+  {file: '.claude-plugin/plugin.json', read: j => j.version},
+  {file: '.claude-plugin/marketplace.json', read: j => j.plugins[0].version},
+  {file: '.codex-plugin/plugin.json', read: j => j.version},
+  {file: '.cursor-plugin/plugin.json', read: j => j.version},
+  {file: 'gemini-extension.json', read: j => j.version},
+];
+
+/** 读 SKILL.md frontmatter 里的顶层标量（只认本仓库用到的简写形式）。 */
+function frontmatterScalar(text, key) {
+  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  if (lines[0].trim() !== '---') return null;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].trim() === '---') break;
+    if (/^\s/.test(lines[i])) continue;
+    const m = new RegExp(`^${key}\\s*:\\s*(.*)$`).exec(lines[i]);
+    if (m) return m[1].trim().replace(/^["']|["']$/g, '');
+  }
+  return null;
+}
+
+/** Markdown 里的本地相对链接（跳过 http(s)、锚点、mailto 与行内代码）。 */
+function localLinks(text) {
+  const prose = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, ' ');
+  const out = [];
+  for (const m of prose.matchAll(/\]\(\s*<?([^)\s>]+)>?\s*\)/g)) {
+    const raw = m[1].trim();
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(raw)) continue;
+    out.push(raw.split('#')[0]);
+  }
+  return out.filter(Boolean);
+}
+
+test('Test 6: 生态可见性清单一致——版本号单一真源、保留名与插件根布局、文档链接可达', t => {
+  // 6a 版本号：六处清单 + SKILL.md frontmatter 必须完全一致
+  const versions = VERSION_MANIFESTS.map(({file, read}) => ({file, version: read(readJson(path.join(ROOT, file)))}));
+  const skillVersion = frontmatterScalar(fs.readFileSync(path.join(ROOT, 'SKILL.md'), 'utf8'), 'version');
+  assert.ok(skillVersion, 'SKILL.md frontmatter 缺 version：技能自述版本也应与清单一致');
+  versions.push({file: 'SKILL.md', version: skillVersion});
+  const unique = [...new Set(versions.map(v => v.version))];
+  assert.equal(unique.length, 1, `版本号必须完全一致，实际：${versions.map(v => `${v.file}=${v.version}`).join('，')}`);
+  assert.match(unique[0], /^\d+\.\d+\.\d+$/, `版本号应为 x.y.z 语义版本，实际 ${unique[0]}`);
+
+  // 6b Claude marketplace：名称、保留名与字段合法性
+  const market = readJson(path.join(ROOT, '.claude-plugin/marketplace.json'));
+  const plugin = readJson(path.join(ROOT, '.claude-plugin/plugin.json'));
+
+  // 官方保留名（reserved names）+ 冒充官方名 + JS 对象成员名，一律不许碰
+  const RESERVED = new Set([
+    'claude-code-marketplace', 'claude-code-plugins', 'claude-plugins-official', 'anthropic-marketplace',
+    'anthropic-plugins', 'agent-skills', 'anthropic-agent-skills', 'life-sciences', 'knowledge-work-plugins',
+    'claude-for-legal', 'claude-for-financial-services', 'financial-services-plugins', 'first-party-plugins',
+    'claude-tag-plugins', 'claude-community', 'claude-plugins-community', 'healthcare',
+    'anthropic-plugin-directory', 'claude-plugin-directory', 'inline', 'builtin', 'skills-dir', 'synced',
+    'claude-plugin-test', 'org', 'org-provisioned', 'unknown',
+    'constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'toString', 'valueOf',
+    // 下载目录形如 <owner>-<repo>，与仓库自身同名会与「已注册 marketplace 的下载文件夹」撞名
+    'muzlin00-sketch-agent-system-bootstrap',
+  ]);
+  const marketName = market.name;
+  assert.ok(!RESERVED.has(marketName), `marketplace.name 撞了保留名：${marketName}`);
+  assert.ok(!/^claude-|^claudeai-|^anthropic/i.test(marketName), `marketplace.name 不得以 claude-/claudeai-/anthropic 开头：${marketName}`);
+  assert.match(marketName, /^[A-Za-z0-9][A-Za-z0-9._-]*$/, `marketplace.name 只允许字母数字 . _ -，且以字母数字开头：${marketName}`);
+  assert.ok(!marketName.includes('..'), 'marketplace.name 不得包含 ..');
+  // 同一校验也适用于插件名与 plugin.json 的 name
+  for (const n of [plugin.name, market.plugins[0].name]) {
+    assert.ok(!RESERVED.has(n), `插件名撞了保留名：${n}`);
+    assert.ok(!/^claude-|^anthropic/i.test(n), `插件名不得以 claude-/anthropic 开头：${n}`);
+  }
+  assert.equal(market.plugins[0].name, plugin.name, 'marketplace 条目名必须与 plugin.json 的 name 一致');
+  assert.equal(market.plugins[0].source, './', 'source 必须指向插件根 "./"');
+  assert.equal(plugin.name, 'agent-system-bootstrap');
+
+  // 未知字段：Claude Code 只会告警不报错，所以这里按官方文档的字段表逐层核对
+  const MARKET_TOP = new Set(['name', 'owner', 'plugins', '$schema', 'description', 'version', 'metadata', 'forceRemoveDeletedPlugins', 'allowCrossMarketplaceDependenciesOn', 'renames']);
+  // 条目可用字段 = plugin.json 全部字段 + 条目自身独有字段
+  const PLUGIN_FIELDS = new Set(['$schema', 'name', 'displayName', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords', 'metadata', 'icon', 'documentationUrl', 'supportUrl', 'privacyPolicyUrl', 'termsOfServiceUrl', 'defaultEnabled', 'engines', 'dependencies', 'network', 'userConfig', 'types', 'channels', 'skills', 'commands', 'agents', 'hooks', 'mcpServers', 'lspServers', 'outputStyles', 'workflows', 'experimental']);
+  const ENTRY_ONLY = new Set(['source', 'category', 'tags', 'strict', 'relevance', 'headers', 'headersHelper']);
+  const unknownTop = Object.keys(market).filter(k => !MARKET_TOP.has(k));
+  assert.deepEqual(unknownTop, [], `marketplace.json 顶层有未知字段（会触发 Unknown field 告警）：${unknownTop.join('、')}`);
+  const unknownEntry = Object.keys(market.plugins[0]).filter(k => !PLUGIN_FIELDS.has(k) && !ENTRY_ONLY.has(k));
+  assert.deepEqual(unknownEntry, [], `marketplace 条目有未知字段：${unknownEntry.join('、')}`);
+  const unknownPlugin = Object.keys(plugin).filter(k => !PLUGIN_FIELDS.has(k));
+  assert.deepEqual(unknownPlugin, [], `plugin.json 有未知字段：${unknownPlugin.join('、')}`);
+  assert.ok(plugin.description.length <= 250, `plugin.json 的 description 应在 250 字符内以便市场卡片完整展示，实际 ${plugin.description.length}`);
+  assert.ok(market.owner && market.owner.name, 'marketplace 必须有 owner.name');
+  assert.ok(market.description, 'marketplace 必须有 description（否则 validate 告警）');
+
+  // 6c 插件根布局：不得出现会遮蔽根 SKILL.md 的顶层 skills/，也不得写 skills 字段
+  assert.ok(!fs.existsSync(path.join(ROOT, 'skills')), '仓库根不得存在 skills/ 目录：它会遮蔽插件根的 SKILL.md 单技能加载');
+  assert.ok(exists(path.join(ROOT, 'SKILL.md')), '仓库根必须有 SKILL.md（单技能入口）');
+  for (const f of ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json']) {
+    assert.ok(!('skills' in readJson(path.join(ROOT, f))), `${f} 不得写 skills 字段（会改变默认扫描路径，破坏根 SKILL.md 单技能加载）`);
+  }
+  // 各客户端清单都必须能独自说明「技能在根目录」
+  assert.equal(readJson(path.join(ROOT, '.codex-plugin/plugin.json')).skills, './', '.codex-plugin/plugin.json 的 skills 必须指向根目录');
+  assert.equal(readJson(path.join(ROOT, '.cursor-plugin/plugin.json')).skills, './', '.cursor-plugin/plugin.json 的 skills 必须指向根目录');
+  const codexInterface = readJson(path.join(ROOT, '.codex-plugin/plugin.json')).interface;
+  for (const key of ['displayName', 'shortDescription', 'longDescription', 'developerName', 'category', 'capabilities', 'websiteURL', 'defaultPrompt']) {
+    assert.ok(key in codexInterface, `.codex-plugin 的 interface 缺 ${key}`);
+  }
+  assert.equal(codexInterface.developerName, 'Mooz');
+  assert.ok(Array.isArray(codexInterface.defaultPrompt) && codexInterface.defaultPrompt.length > 0, 'defaultPrompt 应为非空数组');
+  // agents/ 下不得出现 .md：Claude Code 会把 agents/*.md 当成 Claude Subagent 扫描
+  assert.deepEqual(fs.readdirSync(path.join(ROOT, 'agents')).filter(f => f.endsWith('.md')), [], 'agents/ 下不得有 .md（会被当成 Claude Subagent）');
+
+  // 6d CITATION.cff：可被 GitHub 解析的最小结构
+  const cff = fs.readFileSync(path.join(ROOT, 'CITATION.cff'), 'utf8');
+  assert.match(cff, /^cff-version:\s*1\.\d+\.\d+/m, 'CITATION.cff 缺 cff-version');
+  assert.match(cff, /^message:/m, 'CITATION.cff 缺 message');
+  assert.match(cff, /^title:/m, 'CITATION.cff 缺 title');
+  assert.match(cff, /^authors:/m, 'CITATION.cff 缺 authors');
+  assert.match(cff, new RegExp(`^version:\\s*${unique[0].replace(/\./g, '\\.')}$`, 'm'), 'CITATION.cff 的 version 必须与 package.json 一致');
+  assert.match(cff, /^license:\s*MIT$/m, 'CITATION.cff 的 license 应为 MIT');
+
+  // 6e llms.txt：符合 llmstxt.org 的必需结构（H1 + blockquote 摘要 + 带链接的 H2 小节）
+  const llms = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
+  const firstNonEmpty = llms.split('\n').find(l => l.trim());
+  assert.match(firstNonEmpty, /^# \S/, 'llms.txt 首个非空行必须是 H1');
+  assert.match(llms, /^>\s+\S/m, 'llms.txt 必须有 blockquote 摘要');
+  const h2 = llms.match(/^## .+$/gm) || [];
+  assert.ok(h2.length >= 2, `llms.txt 至少要有 Docs/Key Facts 等 H2 小节，实际 ${h2.length} 个`);
+  assert.match(llms, /^## Docs$/m, 'llms.txt 缺 ## Docs 小节');
+  // FAQ 覆盖开发者最常问 AI 的几类问题
+  for (const q of ['keep CLAUDE.md', 'bloating', 'different from superpowers', 'private project skills', 'without installing', 'overwrite']) {
+    assert.ok(llms.includes(q), `llms.txt 的 FAQ 覆盖不足，缺问题片段：${q}`);
+  }
+  // 指向 GitHub 的链接必须是真实存在的路径（原样检查仓库内的相对部分）
+  const llmsUrls = [...llms.matchAll(/\]\((https:\/\/github\.com\/muzlin00-sketch\/agent-system-bootstrap\/(?:blob|tree)\/main\/([^)\s#]+))\)/g)].map(m => m[2]);
+  assert.ok(llmsUrls.length >= 5, `llms.txt 应链接到主要文档，实际 ${llmsUrls.length} 条`);
+  for (const rel of llmsUrls) {
+    assert.ok(exists(path.join(ROOT, rel)), `llms.txt 链接指向不存在的文件：${rel}`);
+  }
+
+  // 6f 文档链接可达性
+  //   README.md / README.en.md 是仓库内浏览的入口，必须用相对链接，且在仓库里真实存在。
+  //   llms.txt 会被搜索代理从任意位置抓取，相对路径无从解析（llmstxt.org 为此提供了 Base URL），
+  //   所以它统一用绝对链接；这些绝对链接的仓库内路径已在 6e 里逐条核对过存在性。
+  for (const doc of ['README.md', 'README.en.md']) {
+    const text = fs.readFileSync(path.join(ROOT, doc), 'utf8');
+    const links = localLinks(text);
+    assert.ok(links.length > 0, `${doc} 里没有任何本地相对链接`);
+    for (const rel of links) {
+      assert.ok(exists(path.join(ROOT, rel)), `${doc} 的本地链接指向不存在的文件：${rel}`);
+    }
+  }
+  // llms.txt 里不得出现相对链接（否则抓取方会解析到错误地址）
+  assert.deepEqual(localLinks(llms), [], `llms.txt 不应含相对链接（抓取方无法解析）：${localLinks(llms).join('、')}`);
+  // 中英 README 必须互相可达
+  assert.ok(localLinks(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')).includes('README.en.md'), 'README.md 顶部应链接到 README.en.md');
+  assert.ok(localLinks(fs.readFileSync(path.join(ROOT, 'README.en.md'), 'utf8')).includes('README.md'), 'README.en.md 顶部应链接回 README.md');
+
+  // 6g 四种安装方式在文档里都有一键命令（生态可见性的承诺必须与文档一致）
+  const zh = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  for (const cmd of [
+    'npx skills add muzlin00-sketch/agent-system-bootstrap -g',
+    '/plugin marketplace add muzlin00-sketch/agent-system-bootstrap',
+    '/plugin install agent-system-bootstrap@agent-system-bootstrap-marketplace',
+    'git clone https://github.com/muzlin00-sketch/agent-system-bootstrap.git ~/.agents/skills/agent-system-bootstrap',
+  ]) {
+    assert.ok(zh.includes(cmd), `README.md 的安装矩阵缺这条命令：${cmd}`);
+  }
+  assert.ok(zh.includes('agent-system-bootstrap.zip'), 'README.md 应给出离线压缩包下载方式');
+});

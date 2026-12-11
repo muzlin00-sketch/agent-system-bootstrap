@@ -11,7 +11,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](#设计取舍)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[English TL;DR](#english-tldr) · [设计理念](#设计理念) · [架构与内置底座](#改造后的架构长什么样) · [快速上手](#两步上手) · [安全承诺](#五阶段安全改造承诺)
+[English](README.en.md) | 简体中文 · [设计理念](#设计理念) · [架构与内置底座](#改造后的架构长什么样) · [快速上手](#快速上手) · [安全承诺](#五阶段安全改造承诺)
 
 </div>
 
@@ -113,9 +113,35 @@ Architecture over templates: the ceiling is your judgment, not a fixed formula. 
 
 **只想要一个干净的收纳柜？** 加 `--minimal`，只装 `skill-authoring` 与 1 篇基础规范，`AGENTS.md` 里也不会渲染指向不存在技能的架构路由行（不留死链）。之后随时不带 `--minimal` 重跑即可补齐——已有的自定义条目与分类都会原样保留。
 
-## 两步上手
+## 快速上手
 
-### 方式 A：Git Clone（推荐）
+四种安装方式，任选其一——它们装进去的是同一个技能，区别只在由谁托管、怎么更新。
+
+| 方式 | 适合谁 | 更新方式 |
+|---|---|---|
+| **一键通用安装**（`skills.sh` 生态，75+ 客户端） | 想用一条命令装到多个客户端 | `npx skills update` |
+| **Claude Code 原生插件市场** | 与 Claude Code 的插件、版本管理一起走 | `/plugin` 里更新 |
+| **纯 Git Clone** | 不想引入任何工具链 | `git pull` |
+| **Release 离线压缩包** | 离线机器、或者不想碰 git | 重新下载（可校验） |
+
+### 方式 1：一键通用安装（75+ Agents，`skills.sh` 生态）
+
+```bash
+npx skills add muzlin00-sketch/agent-system-bootstrap -g
+```
+
+这个生态的扫描顺序里，**仓库根的 `SKILL.md` 是第一顺位**，所以不需要任何生成步骤。（`npx skills` 本身要求 Node.js 22.20 或更新。）
+
+### 方式 2：Claude Code 原生插件市场
+
+```text
+/plugin marketplace add muzlin00-sketch/agent-system-bootstrap
+/plugin install agent-system-bootstrap@agent-system-bootstrap-marketplace
+```
+
+这里刻意**不建顶层 `skills/` 目录、也不写 `skills` 字段**：Claude Code 的规则是「插件根有 `SKILL.md`、没有 `skills/` 目录、也没有 `skills` 键时，根目录的 `SKILL.md` 直接作为一个技能加载」，留空才能命中这条官方路径。
+
+### 方式 3：纯 Git Clone（零工具）
 
 ```bash
 # 任选你的 AI 工具目录之一
@@ -127,13 +153,21 @@ git clone https://github.com/muzlin00-sketch/agent-system-bootstrap.git ~/.agent
 
 仓库根目录本身就是一个合法的标准 AI Skill（`SKILL.md` + `agents/` + `references/` + `scripts/` + `templates/`），**clone 完就能用，不需要编译、不需要 `npm install`**。
 
-### 方式 B：Release 压缩包
+### 方式 4：Release 离线压缩包
 
-从 [Releases](https://github.com/muzlin00-sketch/agent-system-bootstrap/releases) 下载 `agent-system-bootstrap.zip`，解压后把整个目录放进任意一个技能的存放位置（同上）。
+从 [Releases](https://github.com/muzlin00-sketch/agent-system-bootstrap/releases) 下载 `agent-system-bootstrap.zip`，解压后把 `agent-system-bootstrap/` 整个目录放进任意一个技能的存放位置（同上）。
+
+压缩包里附 `SHA256SUMS`（逐文件校验）与 `agent-system-bootstrap.zip.sha256`（对压缩包本身校验），离线也能确认内容没被改过：
+
+```bash
+sha256sum -c agent-system-bootstrap.zip.sha256    # Windows: certutil -hashfile agent-system-bootstrap.zip SHA256
+```
 
 ### 然后对你的 AI 说
 
 > 用 `agent-system-bootstrap` 帮我盘点本机各 AI 工具的提示词与技能现状，给出改造方案并逐步落地。
+
+> Use `agent-system-bootstrap` to audit the prompts and skills across the AI tools on my machine, propose a migration plan, and implement it step by step.
 
 它不会直接动手改你的文件。完整流程是：
 
@@ -202,6 +236,8 @@ node --test tests/e2e.test.mjs     # 等价于 npm test
 - [迁移手册](references/migration-playbook.md) —— 合并冲突、拆分臃肿技能、安全回滚
 - [八大支柱如何协同](references/architecture-pillars.md) —— 各机制之间如何互相咬合成闭环
 - [SKILL.md](SKILL.md) —— 完整的五阶段执行清单与红线
+- [English README](README.en.md) —— 完整英文导览
+- [llms.txt](llms.txt) —— 面向联网 AI 与检索代理的结构化索引与 FAQ
 
 ## 许可证
 

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json.schemastore.org/cursor-plugin-manifest.json",
+  "name": "agent-system-bootstrap",
+  "displayName": "Agent System Bootstrap",
+  "version": "1.1.0",
+  "description": "One canonical AGENTS.md and skills library for every AI coding agent. Read-only scan, layered memory, deterministic guards. Root SKILL.md is the single skill.",
+  "skills": "./",
+  "author": {
+    "name": "Mooz",
+    "url": "https://github.com/muzlin00-sketch"
+  },
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "agents-md",
+    "claude-md",
+    "context-engineering",
+    "context-rot",
+    "knowledge-base",
+    "governance",
+    "single-source-of-truth",
+    "multi-agent",
+    "cursor"
+  ]
+}

@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If this framework shapes your agent setup, cite it."
+title: "agent-system-bootstrap: single-source agent prompt and skill governance"
+abstract: >-
+  A zero-dependency AI skill that unifies drifting global prompts and same-name skills
+  across Claude Code, Codex, Cursor, Gemini CLI and other agents into one canonical
+  repository. It combines a read-only scanner, a three-layer memory funnel with a
+  character budget for AGENTS.md, an indexed knowledge base, deterministic guards run on
+  every push, and eight engineering governance pillars. Originals are always backed up as
+  .bak-<timestamp>, never deleted.
+authors:
+  - family-names: Mooz
+    name: Mooz
+    website: "https://github.com/muzlin00-sketch"
+type: software
+license: MIT
+version: 1.1.0
+date-released: 2026-12-11
+repository-code: "https://github.com/muzlin00-sketch/agent-system-bootstrap"
+url: "https://github.com/muzlin00-sketch/agent-system-bootstrap"
+keywords:
+  - agent skills
+  - AGENTS.md
+  - CLAUDE.md
+  - context engineering
+  - context rot
+  - AI agent memory
+  - single source of truth
+  - Claude Code
+  - Codex
+  - Cursor
+  - prompt governance

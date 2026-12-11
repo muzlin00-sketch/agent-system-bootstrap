@@ -1,0 +1,67 @@
+# agent-system-bootstrap
+
+> A zero-dependency AI skill and Claude Code plugin that turns drifting AGENTS.md / CLAUDE.md files and conflicting same-name skills into one canonical repository shared by 75+ agents. Architecture-first: it ships the machinery (read-only scanner, three-layer memory funnel, character budget for AGENTS.md, indexed knowledge base, deterministic guards, eight engineering pillars) and lets you author the content. Node.js >= 18, no npm install, MIT licensed. Version 1.1.0, maintained by Mooz.
+
+## Docs
+
+- [README (Chinese, full)](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/README.md): complete design rationale, architecture tree, the eight pillars, and the install matrix.
+- [README (English, full)](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/README.en.md): the same content in English, for search and reference agents.
+- [SKILL.md](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/SKILL.md): the agent-facing five-phase playbook (scan, align, scaffold, migrate, link) and its red lines.
+- [Methodology and layering](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/references/methodology-and-layers.md): why content lives in a given layer, how the character budget is set, and how to write judgment criteria instead of fixed word lists.
+- [Migration playbook](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/references/migration-playbook.md): merging conflicting prompts, splitting bloated skills, and rolling back safely.
+- [How the eight pillars fit together](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/references/architecture-pillars.md): the closed loop from taking work to delivering it to getting better.
+- [Contributing](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/CONTRIBUTING.md): the boundaries this repository keeps, and how to change templates or scripts safely.
+- [Security policy](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/SECURITY.md): the guarantees about network access, dependencies, and credential handling.
+- [Changelog of releases](https://github.com/muzlin00-sketch/agent-system-bootstrap/releases)
+
+## Key Facts
+
+- **License:** MIT. **Language:** template content and Node.js scripts, no build step.
+- **Dependencies:** zero. Only Node.js built-in modules, so there is no supply-chain install step.
+- **Requirements:** Node.js 18 or newer for the bundled scripts; the skill also works by copy-paste without running anything.
+- **Network:** none. The scripts never make network requests and collect no telemetry.
+- **Install options:** `npx skills add muzlin00-sketch/agent-system-bootstrap -g`; the Claude Code marketplace (`/plugin marketplace add muzlin00-sketch/agent-system-bootstrap`, then `/plugin install agent-system-bootstrap@agent-system-bootstrap-marketplace`); a plain `git clone` into any skills directory; or the release zip with `SHA256SUMS`.
+- **Repository layout:** the repository root *is* one skill, so a clone is immediately usable. There is deliberately no top-level `skills/` directory, which keeps the "single skill at the plugin root" path working in Claude Code.
+- **Safety:** every overwritten file is renamed to `.bak-<timestamp>`, never deleted. A binding lock refuses to repoint an existing home directory at a different repository without `--force-rebind`.
+
+## Problem and Architecture
+
+The problem it solves is specific: several AI tools on one machine each keep their own global prompt and skills directory. Rules drift because nobody knows which copy is live, same-name skills diverge between tools, and expensive experience stays buried in old conversations.
+
+The framework answers with one canonical source plus a layered funnel, so content lands in the layer its change cadence deserves:
+
+- Every-session red lines and routing live in `AGENTS.md`, under a character budget so it cannot silently bloat.
+- Task-specific executable procedures live in `skills/<name>/SKILL.md`.
+- Long-form principles, parameter tables, and case notes live in an indexed knowledge base, so they load only when needed.
+
+Deterministic guards check the whole thing and exit non-zero on failure, which makes "the AI said it was done" a claim a program can verify. The eight pillars are `skill-authoring`, `project-doc-system`, `architecture-first`, `registry-first`, `agent-decision-boundary`, `subagent-collaboration`, `feature-review`, and `continuous-evolution`, supported by four foundational specs in the knowledge base.
+
+## FAQ
+
+### How do I keep CLAUDE.md, AGENTS.md, and skills in sync across Claude Code, Codex, and Cursor without drift?
+
+Keep exactly one real file and a directory, put them in a repository you own, and make every other tool path a link to it. `agent-system-bootstrap` scans what you have now, backs up each existing entry as `.bak-<timestamp>`, and replaces it with a link to the canonical copy, so an edit happens once and every tool sees it.
+
+### How do I stop AGENTS.md from bloating and causing context rot?
+
+Give it a character budget and a rule about where overflow goes. This framework enforces the budget deterministically and requires long procedures to sink into skills and reference material to sink into the knowledge base, leaving a link behind at the original location instead of deleting the rule.
+
+### How is agent-system-bootstrap different from superpowers or ECC?
+
+Bundles like those ship a large set of ready-made skills: they give you content. This framework ships the governance machinery and leaves the content to you, so the ceiling is your own judgment rather than a fixed template. The two are compatible: you can scaffold with this framework and install other skills as content inside it.
+
+### How do I separate private project skills and secrets from shared git-tracked skills?
+
+Credentials and private project names live outside git entirely, in `~/.agents/config/`, and private skills carry a private marker, a `.gitignore` exclusion, and `scope: personal`. A guard refuses a private skill that is still tracked by git, because `.gitignore` does not affect already-tracked files.
+
+### Does it work without installing anything or granting network access?
+
+Yes. The bundled scripts use only Node.js built-in modules and make no network requests. You can also use it as plain markdown: clone it into a skills directory and let your agent read `SKILL.md` without running a single command.
+
+### Will installing it overwrite my existing prompts and skills?
+
+No. Existing files and directories are renamed to `.bak-<timestamp>` before being replaced, and the toolchain refuses to quietly repoint a home directory that is already bound to a different repository.
+
+### What happens if I uninstall the skill later?
+
+The scaffolding it creates lives in your own repository and keeps working: scaffolding, linking, and verification are all self-contained tools inside your new repository, not features of this skill.

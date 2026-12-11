@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/codex-plugin-manifest.json",
+  "name": "agent-system-bootstrap",
+  "version": "1.1.0",
+  "description": "One canonical AGENTS.md and skills library for every AI coding agent, with layered memory and deterministic guards. Root SKILL.md is the single skill.",
+  "skills": "./",
+  "author": {
+    "name": "Mooz",
+    "url": "https://github.com/muzlin00-sketch"
+  },
+  "homepage": "https://github.com/muzlin00-sketch/agent-system-bootstrap",
+  "repository": "https://github.com/muzlin00-sketch/agent-system-bootstrap",
+  "license": "MIT",
+  "interface": {
+    "displayName": "Agent System Bootstrap",
+    "shortDescription": "One canonical prompt and skills library across every AI agent.",
+    "longDescription": "Scans your machine read-only to find drifting AGENTS.md and CLAUDE.md files and conflicting same-name skills, then scaffolds a single canonical repository: budgeted global rules, a three-layer memory funnel, an indexed knowledge base, deterministic guards and eight engineering pillars. Every original file is backed up, never deleted, and the toolchain lives in your own repo so it keeps working after this skill is gone.",
+    "developerName": "Mooz",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://github.com/muzlin00-sketch/agent-system-bootstrap",
+    "defaultPrompt": [
+      "Use agent-system-bootstrap to audit my global prompts and skills across AI tools, then propose a migration plan.",
+      "Use agent-system-bootstrap to unify CLAUDE.md, AGENTS.md and skills so they stop drifting.",
+      "Use agent-system-bootstrap to stop my AGENTS.md from bloating and causing context rot."
+    ]
+  }
+}

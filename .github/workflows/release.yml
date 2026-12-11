@@ -38,9 +38,9 @@ jobs:
       - name: Unit and end-to-end tests
         run: npm test
 
-      # 打包到系统临时目录（runner 上就是 /tmp），只收 SKILL.md / agents / references /
-      # scripts / templates / LICENSE / README.md，外加生成的 SHA256SUMS；
-      # 不含 .git、tests、.github。zip 顶层目录为 agent-system-bootstrap/，解压即得技能目录。
+      # 打包到系统临时目录（runner 上就是 /tmp），白名单以 scripts/package-release.mjs 为单一真源
+      # （含技能本体、各客户端插件清单、中英 README、llms.txt 与生成的 SHA256SUMS，不含 .git、tests、.github）。
+      # zip 顶层目录为 agent-system-bootstrap/，解压即得技能目录。
       - name: Package skill archive
         run: |
           STAGE="${RUNNER_TEMP:-/tmp}/release"

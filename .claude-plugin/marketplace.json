@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "agent-system-bootstrap-marketplace",
+  "description": "Marketplace for agent-system-bootstrap: one canonical AGENTS.md and skills library, layered memory, and deterministic guards shared by Claude Code, Codex, Cursor and 70+ more agents.",
+  "owner": {
+    "name": "Mooz",
+    "url": "https://github.com/muzlin00-sketch"
+  },
+  "plugins": [
+    {
+      "name": "agent-system-bootstrap",
+      "displayName": "Agent System Bootstrap",
+      "source": "./",
+      "description": "Unify drifting global prompts and skills across AI tools into one canonical repo with layered memory and deterministic guards.",
+      "version": "1.1.0",
+      "category": "workflow",
+      "tags": [
+        "agents-md",
+        "claude-md",
+        "context-engineering",
+        "context-rot",
+        "knowledge-base",
+        "governance",
+        "single-source-of-truth",
+        "multi-agent"
+      ]
+    }
+  ]
+}

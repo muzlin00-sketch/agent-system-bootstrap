@@ -1,0 +1,5 @@
+{
+  "name": "agent-system-bootstrap",
+  "version": "1.1.0",
+  "description": "Unify drifting AGENTS.md/CLAUDE.md prompts and same-name skills across AI tools into one canonical repo with layered memory and deterministic guards."
+}

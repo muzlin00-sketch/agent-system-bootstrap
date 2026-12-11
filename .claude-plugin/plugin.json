@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "agent-system-bootstrap",
+  "displayName": "Agent System Bootstrap",
+  "version": "1.1.0",
+  "description": "One canonical AGENTS.md and skills library for every AI coding agent. Read-only scan, layered memory, deterministic guards. Ships no bloat: it owns the machinery, you own the content.",
+  "author": {
+    "name": "Mooz",
+    "url": "https://github.com/muzlin00-sketch"
+  },
+  "homepage": "https://github.com/muzlin00-sketch/agent-system-bootstrap",
+  "repository": "https://github.com/muzlin00-sketch/agent-system-bootstrap",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "agents-md",
+    "claude-md",
+    "context-engineering",
+    "context-rot",
+    "knowledge-base",
+    "governance",
+    "single-source-of-truth",
+    "multi-agent",
+    "claude-code",
+    "codex",
+    "cursor"
+  ]
+}
