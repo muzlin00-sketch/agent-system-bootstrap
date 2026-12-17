@@ -1,27 +1,10 @@
 #!/usr/bin/env node
 /**
- * scripts/package-release.mjs —— 给 Release 打包一份干干净净的技能目录。
- *
- * 产物（默认写进系统临时目录下的 staging 目录）：
- *   agent-system-bootstrap/               技能本体 + 各客户端插件清单 + README 中英 + llms.txt（见下方白名单）
- *   agent-system-bootstrap/SHA256SUMS     上面那些文件的校验和（供解压后逐文件核对）
- *   agent-system-bootstrap.zip            压缩包（顶层目录为 agent-system-bootstrap/，解压即得技能目录）
- *   agent-system-bootstrap.zip.sha256     压缩包自身的校验和（单独一个文件，方便 curl 后直接校验）
- *
- * 刻意**不**打包 tests/、.github/、package.json 等本仓库的工程文件：
- * 用户解压后拿到的是可以直接放进技能目录的东西，不是一个要开发的仓库。
- *
- * 用法:
- *   node scripts/package-release.mjs [--out <目录>]
- *     --out <目录>     产物写到哪，默认 os.tmpdir() 下的随机 staging 目录
- *
- * 版本号只认 package.json 一处（v1.1.0 起不再接受 --version 覆盖）：
- * 各客户端清单里的 version 由 Test 6 强制与它一致，打包时也用同一个值，
- * 这样发布出来的包不可能带着某个客户端清单的旧版本号。
- *
- * 只依赖 Node.js 内置模块 + 系统 zip（GitHub 的 ubuntu-latest 预装 zip）。退出码：0 成功 / 1 失败。
+ * 打包本技能：白名单直出，或从治理仓库反向提取纯框架。
+ * --out 只接收 ZIP 与同级 .sha256；staging 在系统临时目录。
+ * 已有输出需显式 --overwrite 或 --force；不递归删除、不触碰源目录。
+ * 返回码 0 成功 / 1 失败；只依赖 Node 内置模块与系统 zip/tar。
  */
-
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,115 +12,218 @@ import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(HERE, '..');
 const NAME = 'agent-system-bootstrap';
-
-/**
- * 打包白名单：与 README「快速上手 / 方式 4」的描述逐字对应，多一项都要先改这里再改文档。
- * 技能本体（SKILL.md + agents/ + references/ + scripts/ + templates/）是根目录即技能的基础；
- * 其余清单让同一个 zip 在 Claude Code / Codex / Cursor / Gemini CLI 里都能被识别为插件或扩展。
- */
-const FILES = ['SKILL.md'];
-const DIRS = ['agents', 'references', 'scripts', 'templates', '.claude-plugin', '.codex-plugin', '.cursor-plugin'];
-const TOP_FILES = ['LICENSE', 'README.md', 'README.en.md', 'llms.txt', 'gemini-extension.json'];
-
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const TEMPLATE = path.resolve(HERE, '..');
+const SKILLS = ['skill-authoring', 'project-doc-system', 'architecture-first', 'registry-first',
+  'agent-decision-boundary', 'subagent-collaboration', 'feature-review', 'continuous-evolution', 'package-distribution'];
+const SPECS = ['记忆分层与编写取向.md', '项目文档体系规范.md', '工程设计与同类根治指南.md', '多代理委托、异源盲审与并发纪律.md', '分发包设计与安装器规范.md'];
+const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
+const realOrNearest = p => {
+  const tail = [];
+  let current = path.resolve(p);
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    tail.unshift(path.basename(current));
+    current = parent;
+  }
+  let real = current;
+  try { real = fs.realpathSync(current); } catch {}
+  return path.join(real, ...tail);
+};
+const inside = (p, root) => {
+  const rel = path.relative(realOrNearest(root), realOrNearest(p));
+  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+};
+const stamp = () => new Date().toISOString().replace(/[-:T]/g, '').replace(/\.\d+Z$/, '');
+const text = p => fs.readFileSync(p, 'utf8');
+const isFile = p => fs.existsSync(p) && fs.statSync(p).isFile();
+function usage() {
+  return '用法: node scripts/package-release.mjs [--out <目录>] [--overwrite|--force] [--dry-run]';
+}
 function parseArgs(list) {
-  const out = {out: null};
+  const a = {out: null, overwrite: false, dry: false, help: false};
   for (let i = 0; i < list.length; i++) {
-    const a = list[i];
-    const eq = a.indexOf('=');
-    const flag = eq > 0 ? a.slice(0, eq) : a;
-    if (flag === '--out') {
-      const v = eq > 0 ? a.slice(eq + 1) : list[++i];
-      if (!v) throw new Error(`${flag} 需要一个值`);
-      out.out = v;
-    } else if (flag === '--version') {
-      // 版本号只有一个真源（package.json）；这里显式拒绝，避免发出与清单不一致的包
-      throw new Error('--version 已移除：版本号以 package.json 为唯一真源，改版本请改 package.json（各客户端清单由 Test 6 强制一致）');
-    } else if (a.startsWith('--')) {
-      throw new Error(`未知参数：${a}`);
-    }
+    const v = list[i];
+    if (v === '--version') throw new Error('--version 已移除：版本号以 SKILL.md 或 package.json 为唯一真源');
+    if (v === '--out' || v.startsWith('--out=')) {
+      const dir = v === '--out' ? list[++i] : v.slice(6);
+      if (!dir || dir.startsWith('--')) throw new Error('--out 需要一个目录');
+      a.out = dir;
+    } else if (v === '--overwrite' || v === '--force') a.overwrite = true;
+    else if (v === '--dry-run') a.dry = true;
+    else if (v === '--help' || v === '-h') a.help = true;
+    else if (v.startsWith('--')) throw new Error(`未知参数：${v}`);
+    else throw new Error(`多余参数：${v}`);
   }
-  return out;
+  if (a.out != null && !a.out.trim()) throw new Error('--out 需要一个目录');
+  return a;
 }
-
-function walk(rel) {
+function walk(root, rel) {
   const out = [];
-  for (const e of fs.readdirSync(path.join(ROOT, rel), {withFileTypes: true}).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    if (e.name === '.DS_Store' || e.name === 'Thumbs.db') continue;
-    const r = `${rel}/${e.name}`;
-    if (e.isDirectory()) out.push(...walk(r));
-    else if (e.isFile()) out.push(r);
+  for (const e of fs.readdirSync(path.join(root, rel), {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (['.DS_Store', 'Thumbs.db', '.git'].includes(e.name)) continue;
+    const child = rel ? `${rel}/${e.name}` : e.name;
+    const p = path.join(root, ...child.split('/'));
+    const s = fs.lstatSync(p);
+    if (s.isSymbolicLink()) throw new Error(`不打包符号链接：${child}`);
+    if (s.isDirectory()) out.push(...walk(root, child));
+    else if (s.isFile()) out.push(child);
   }
   return out;
 }
-
-/** 组装文件清单：缺失必需项直接失败，避免发出一个残包。 */
-function collect() {
-  const missing = [];
-  for (const f of [...FILES, ...TOP_FILES]) if (!fs.existsSync(path.join(ROOT, f))) missing.push(f);
-  for (const d of DIRS) {
-    if (!fs.existsSync(path.join(ROOT, d)) || !fs.statSync(path.join(ROOT, d)).isDirectory()) missing.push(`${d}/`);
+function versionFrom(root) {
+  const p = path.join(root, 'package.json');
+  if (isFile(p)) {
+    const v = JSON.parse(text(p)).version;
+    if (v) return String(v);
   }
-  if (missing.length) throw new Error(`打包清单缺项：${missing.join('、')}`);
-  const files = [...FILES, ...TOP_FILES];
-  for (const d of DIRS) files.push(...walk(d));
+  const skill = path.join(root, 'SKILL.md');
+  if (!isFile(skill)) return null;
+  const m = /^version\s*:\s*([^\n#]+)/m.exec(text(skill));
+  return m ? m[1].trim().replace(/^['"]|['"]$/g, '') : null;
+}
+function collectTemplate() {
+  const files = [], missing = [];
+  const add = (rel, body) => { if (body == null) missing.push(rel); else files.push({rel: `${NAME}/${rel}`, body}); };
+  add('SKILL.md', isFile(path.join(TEMPLATE, 'SKILL.md')) ? fs.readFileSync(path.join(TEMPLATE, 'SKILL.md')) : null);
+  for (const rel of ['agents', 'references', 'scripts', 'templates', '.claude-plugin', '.codex-plugin', '.cursor-plugin']) {
+    const p = path.join(TEMPLATE, rel);
+    if (!fs.existsSync(p) || !fs.statSync(p).isDirectory()) { missing.push(`${rel}/`); continue; }
+    for (const f of walk(TEMPLATE, rel)) add(f, fs.readFileSync(path.join(TEMPLATE, ...f.split('/'))));
+  }
+  // Shared skill installs may contain only these runtime resources. A normal installation also
+  // exposes the full package plus release manifests when those optional files are available.
+  for (const f of ['package.json', 'LICENSE', 'README.md', 'README.en.md', 'llms.txt', 'CITATION.cff', 'CONTRIBUTING.md', 'SECURITY.md', 'gemini-extension.json']) {
+    const p = path.join(TEMPLATE, f);
+    if (isFile(p)) add(f, fs.readFileSync(p));
+  }
+  return {files, missing};
+}
+function readManifest() {
+  const p = path.join(HERE, '..', 'framework.json');
+  return isFile(p) ? JSON.parse(text(p)) : null;
+}
+function wrapManifest(manifest) {
+  if (!manifest || typeof manifest.templateFiles !== 'object' || typeof manifest.files !== 'object') {
+    throw new Error('自举壳记录无效：缺少框架文件指纹');
+  }
+  return manifest;
+}
+function collectReverse(manifest) {
+  const repo = path.resolve(process.env.AGENT_FRAMEWORK_REPO || path.resolve(TEMPLATE, '..', '..'));
+  const shell = path.resolve(HERE, '..');
+  const files = [];
+  const changed = [];
+  const check = (body, expected, rel) => {
+    if (expected == null || sha256(body) !== expected) changed.push(rel);
+    return body;
+  };
+  const add = (rel, body) => {
+    const target = `${NAME}/${rel}`;
+    if (!files.some(f => f.rel === target)) files.push({rel: target, body});
+  };
+  for (const rel of ['tools/skill-ctl.mjs', 'tools/check-all.mjs', 'tools/gen-readme.mjs',
+    'config/categories.json', 'config/governance.json', 'config/governance.example.json', '.githooks/pre-push',
+    ...SKILLS.flatMap(s => [`skills/${s}/SKILL.md`, `skills/${s}/agents/openai.yaml`])]) {
+    const p = path.join(repo, ...rel.split('/'));
+    if (!isFile(p)) throw new Error(`反向提取缺少底座文件：${rel}`);
+    add(rel, check(fs.readFileSync(p), manifest.files[rel], rel));
+  }
+  for (const doc of SPECS) {
+    const dirs = fs.readdirSync(path.join(repo, 'knowledge'), {withFileTypes: true})
+      .filter(e => e.isDirectory() && !e.name.startsWith('.'))
+      .map(e => `knowledge/${e.name}/${doc}`)
+      .filter(rel => isFile(path.join(repo, ...rel.split('/'))));
+    if (dirs.length !== 1) throw new Error(`内置规范无法唯一确定：${doc}`);
+    const p = path.join(repo, ...dirs[0].split('/'));
+    add(dirs[0], check(fs.readFileSync(p), manifest.files[dirs[0]], dirs[0]));
+  }
+  for (const rel of ['scripts/scan-existing.mjs', 'scripts/init-scaffold.mjs', 'scripts/package-release.mjs', 'SKILL.md', 'agents/openai.yaml', 'LICENSE']) {
+    const p = path.join(shell, rel);
+    if (!isFile(p)) throw new Error(`自举壳缺少文件：${rel}`);
+    add(rel, check(fs.readFileSync(p), manifest.bootstrap[rel], rel));
+  }
+  // 二次分发的包必须保留治理仓库的打包入口，而不是只保留自举壳内部的打包器。
+  const packEntry = path.join(shell, 'tools', 'pack-framework.mjs');
+  const packSource = isFile(packEntry) ? packEntry : path.join(repo, 'tools', 'pack-framework.mjs');
+  const packHash = manifest.files?.['tools/pack-framework.mjs'] ?? manifest.bootstrap?.['tools/pack-framework.mjs'];
+  if (!isFile(packSource)) throw new Error('反向提取缺少打包入口：tools/pack-framework.mjs');
+  add('tools/pack-framework.mjs', check(fs.readFileSync(packSource), packHash, 'tools/pack-framework.mjs'));
+  const templates = path.join(shell, 'templates');
+  for (const rel of walk(templates, '')) {
+    add(`templates/${rel}`, check(fs.readFileSync(path.join(templates, ...rel.split('/'))), manifest.templateFiles[rel], `templates/${rel}`));
+  }
+  if (changed.length) throw new Error(`禁止分发：以下文件与原始框架不同，可能含本地定制：\n${changed.map(rel => `  - ${rel}`).join('\n')}`);
   return files;
 }
-
-const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
-
+function createArchive(cwd, zipPath, name) {
+  const z = spawnSync('zip', ['-q', '-r', '-X', zipPath, name], {cwd, encoding: 'utf8', windowsHide: true});
+  if (z.status === 0 && isFile(zipPath) && fs.statSync(zipPath).size > 0) return;
+  const t = spawnSync('tar', ['-a', '-c', '-f', zipPath, name], {cwd, encoding: 'utf8', windowsHide: true});
+  if (t.status !== 0 || !isFile(zipPath) || !fs.statSync(zipPath).size) {
+    throw new Error(`压缩失败：${t.error?.message || t.stderr || `zip/tar 退出码 ${z.status}/${t.status}`}`);
+  }
+}
 function main() {
   let args;
+  try { args = parseArgs(process.argv.slice(2)); } catch (e) { console.error(`${e.message}\n${usage()}`); return 1; }
+  if (args.help) { console.log(usage()); return 0; }
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'asb-stage-'));
   try {
-    args = parseArgs(process.argv.slice(2));
+    const manifest = readManifest();
+    const files = manifest ? collectReverse(wrapManifest(manifest)) : (() => {
+      const c = collectTemplate();
+      if (c.missing.length) throw new Error(`打包清单缺项：${c.missing.join('、')}`);
+      return c.files;
+    })();
+    const version = versionFrom(TEMPLATE);
+    const outDir = args.out ? path.resolve(args.out) : os.tmpdir();
+    const zipPath = path.join(outDir, `${NAME}.zip`);
+    const sumPath = `${zipPath}.sha256`;
+    if (inside(outDir, TEMPLATE)) throw new Error('--out 不能位于源目录内部');
+    for (const f of files) {
+      if (f.rel !== `${NAME}/SKILL.md` || !version) continue;
+      if (!/^---\s*\n[\s\S]*?^---\s*$/m.test(f.body.toString('utf8'))) continue;
+      f.body = Buffer.from(f.body.toString('utf8').replace(/^version\s*:.*$/m, `version: ${version}`));
+    }
+    const root = path.join(stage, NAME);
+    fs.mkdirSync(root, {recursive: true});
+    for (const f of files) {
+      const dest = path.join(stage, ...f.rel.split('/'));
+      if (!inside(dest, root)) throw new Error(`非法包内路径：${f.rel}`);
+      fs.mkdirSync(path.dirname(dest), {recursive: true});
+      fs.writeFileSync(dest, f.body);
+    }
+    const sums = files.map(f => `${sha256(f.body)}  ${f.rel.slice(NAME.length + 1)}`);
+    fs.writeFileSync(path.join(root, 'SHA256SUMS'), `${sums.join('\n')}\n`, 'utf8');
+    if (args.dry) { console.log(`将打包 ${files.length} 个文件 + SHA256SUMS → ${zipPath}`); return 0; }
+    for (const p of [zipPath, sumPath]) {
+      let st = null;
+      try { st = fs.lstatSync(p); } catch {}
+      if (!st) continue;
+      if (st.isDirectory()) throw new Error(`目标路径是目录，拒绝覆盖：${p}`);
+      if (!args.overwrite) throw new Error(`输出已存在：${p}；请传 --overwrite 或 --force`);
+    }
+    fs.mkdirSync(outDir, {recursive: true});
+    if (args.overwrite) for (const p of [zipPath, sumPath]) {
+      let st = null;
+      try { st = fs.lstatSync(p); } catch {}
+      if (st) fs.renameSync(p, `${p}.bak-${stamp()}`);
+    }
+    const built = path.join(stage, `${NAME}.zip`);
+    createArchive(stage, built, NAME);
+    fs.copyFileSync(built, zipPath);
+    const digest = sha256(fs.readFileSync(zipPath));
+    fs.writeFileSync(sumPath, `${digest}  ${NAME}.zip\n`, 'utf8');
+    console.log(`版本：${version || '未知'}\n文件：${files.length} 个 + SHA256SUMS\n压缩包：${zipPath}\n校验和：${sumPath}（${digest}）`);
+    return 0;
   } catch (e) {
-    console.error(`${e.message}\n用法: node scripts/package-release.mjs [--out <目录>]`);
+    console.error(e.message);
     return 1;
+  } finally {
+    fs.rmSync(stage, {recursive: true, force: true});
   }
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  const version = pkg.version;
-  const outDir = args.out ? path.resolve(args.out) : fs.mkdtempSync(path.join(os.tmpdir(), `${NAME}-release-`));
-  fs.mkdirSync(outDir, {recursive: true});
-
-  const files = collect();
-  const stage = path.join(outDir, NAME);
-  fs.rmSync(stage, {recursive: true, force: true});
-  fs.mkdirSync(stage, {recursive: true});
-
-  // 1) 复制白名单文件，保持相对路径
-  for (const rel of files) {
-    const dest = path.join(stage, ...rel.split('/'));
-    fs.mkdirSync(path.dirname(dest), {recursive: true});
-    fs.copyFileSync(path.join(ROOT, rel), dest);
-  }
-
-  // 2) SHA256SUMS：对包内文件逐个求校验和，解压后可 `sha256sum -c` 核对
-  const sumLines = files.map(rel => {
-    const hash = sha256(fs.readFileSync(path.join(stage, ...rel.split('/'))));
-    return `${hash}  ${rel}`;
-  });
-  fs.writeFileSync(path.join(stage, 'SHA256SUMS'), `${sumLines.join('\n')}\n`, 'utf8');
-
-  // 3) zip：从 staging 的父目录压，保证解压后顶层的目录名就是 agent-system-bootstrap/
-  const zipPath = path.join(outDir, `${NAME}.zip`);
-  fs.rmSync(zipPath, {force: true});
-  const zip = spawnSync('zip', ['-q', '-r', '-X', `${NAME}.zip`, NAME], {cwd: outDir, encoding: 'utf8', windowsHide: true});
-  if (zip.error || zip.status !== 0) {
-    console.error(`打包失败（需要系统 zip 命令）：${zip.error?.message || zip.stderr || `退出码 ${zip.status}`}`);
-    return 1;
-  }
-
-  // 4) 压缩包自身的校验和：单独一个文件，供 curl 后直接校验
-  const zipHash = sha256(fs.readFileSync(zipPath));
-  fs.writeFileSync(`${zipPath}.sha256`, `${zipHash}  ${NAME}.zip\n`, 'utf8');
-
-  console.log(`版本：${version}`);
-  console.log(`staging：${stage}（${files.length} 个文件 + SHA256SUMS）`);
-  console.log(`压缩包：${zipPath}`);
-  console.log(`校验和：${zipPath}.sha256（${zipHash}）`);
-  return 0;
 }
-
 process.exitCode = main();

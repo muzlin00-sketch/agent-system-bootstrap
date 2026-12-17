@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/codex-plugin-manifest.json",
   "name": "agent-system-bootstrap",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "One canonical AGENTS.md and skills library for every AI coding agent, with layered memory and deterministic guards. Root SKILL.md is the single skill.",
   "skills": "./",
   "author": {
@@ -14,7 +14,7 @@
   "interface": {
     "displayName": "Agent System Bootstrap",
     "shortDescription": "One canonical prompt and skills library across every AI agent.",
-    "longDescription": "Scans your machine read-only to find drifting AGENTS.md and CLAUDE.md files and conflicting same-name skills, then scaffolds a single canonical repository: budgeted global rules, a three-layer memory funnel, an indexed knowledge base, deterministic guards and eight engineering pillars. Every original file is backed up, never deleted, and the toolchain lives in your own repo so it keeps working after this skill is gone.",
+    "longDescription": "Scans prompts and skills read-only, scaffolds one canonical repository with budgeted rules, layered memory, indexed knowledge, deterministic guards, and nine engineering pillars. Supports reproducible framework packaging without private assets.",
     "developerName": "Mooz",
     "category": "Developer Tools",
     "capabilities": ["Interactive", "Read", "Write"],

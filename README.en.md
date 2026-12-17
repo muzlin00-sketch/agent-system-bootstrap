@@ -4,7 +4,7 @@
 
 **An exoskeleton for your own AI assets.**
 
-Read-only audit · Single source of truth · Three-layer memory funnel · Deterministic guards · Eight engineering pillars
+Read-only audit · Single source of truth · Three-layer memory funnel · Deterministic guards · Nine engineering pillars
 
 [![CI](https://github.com/muzlin00-sketch/agent-system-bootstrap/actions/workflows/ci.yml/badge.svg)](https://github.com/muzlin00-sketch/agent-system-bootstrap/actions/workflows/ci.yml)
 [![Node >= 18](https://img.shields.io/badge/Node-%3E%3D%2018-3c873a?logo=node.js&logoColor=white)](https://nodejs.org)
@@ -84,7 +84,7 @@ Misplacing content is how these systems rot. Three criteria, three destinations:
 
 When you sink a rule, **leave a clickable pointer in its original place**. Deleting it outright means no one will know it ever existed.
 
-### The eight core pillars
+### The nine core pillars
 
 The scaffold installs a full foundation, not an empty shell. These do not solve your domain problem; they make long-term maintenance possible:
 
@@ -97,9 +97,10 @@ The scaffold installs a full foundation, not an empty shell. These do not solve 
 | `agent-decision-boundary` | Encoding judgment as fixed branches; longer prompts that perform no better |
 | `subagent-collaboration` | The main agent writing and reviewing its own work; two writers colliding on one file |
 | `feature-review` | The implementer defining what "correct" means; new guards weakened in the same commit |
-| `continuous-evolution` | Unpaid synchronization debt; "sorry" that only changes the surface layer |
+| `continuous-evolution` | Unpaid synchronization debts and superficial corrections |
+| `package-distribution` | Mixed private assets, unsafe installers and fragile archives; physical separation, rollback and checksums |
 
-Four foundational specs sit in `knowledge/`. How they interlock is described in [How the eight pillars fit together](references/architecture-pillars.md).
+Five foundational specs sit in `knowledge/`. How they interlock is described in [How the nine pillars fit together](references/architecture-pillars.md).
 
 **Want a clean cabinet only?** Add `--minimal` to install just `skill-authoring` and one spec. `AGENTS.md` then omits routing rows for skills that are not installed, so no dead links appear. Rerun without `--minimal` later to fill in the rest; your own entries and categories are preserved.
 
@@ -131,7 +132,7 @@ git clone https://github.com/muzlin00-sketch/agent-system-bootstrap.git ~/.agent
 
 ### 4. Offline release archive
 
-Download `agent-system-bootstrap.zip` from [Releases](https://github.com/muzlin00-sketch/agent-system-bootstrap/releases) and unpack it into any skills directory. The archive contains `SHA256SUMS` for a per-file check, and `agent-system-bootstrap.zip.sha256` for the archive itself.
+Download `agent-system-bootstrap.zip` from [Releases](https://github.com/muzlin00-sketch/agent-system-bootstrap/releases) and unpack it into any skills directory. Unpacked, `node scripts/package-release.mjs --out <dir>` works again. From your governance repo, `node tools/pack-framework.mjs --out <dir>` exports the verified framework without personal skills or data. The archive contains `SHA256SUMS` for a per-file check, and `agent-system-bootstrap.zip.sha256` for the archive itself.
 
 ### Then tell your agent
 
@@ -174,7 +175,7 @@ Positioning:
 |---|---|---|
 | Skill bundles (e.g. `superpowers`, ECC-class projects) | A large set of ready-made skills, many capabilities on day one | Content, not machinery. Context cost grows with install size, and trigger behavior belongs to upstream |
 | Sync scripts or dotfiles repos | File consistency between machines | Consistency without structure: no budget, no guards, no layering, and divergence is merely spread wider |
-| **This framework** | Single source + funnel + deterministic guards + eight pillars, plus room to grow | No domain skills; output quality follows your understanding of your own workflow |
+| **This framework** | Single source + funnel + deterministic guards + nine pillars, plus room to grow | No domain skills; output quality follows your understanding of your own workflow |
 
 They are not exclusive: scaffold with this framework and install other skills as content.
 
@@ -193,7 +194,7 @@ Coverage: read-only scanning (divergence, same-name conflicts, skipped built-ins
 
 - [Methodology and layering](references/methodology-and-layers.md)
 - [Migration playbook](references/migration-playbook.md)
-- [How the eight pillars fit together](references/architecture-pillars.md)
+- [How the nine pillars fit together](references/architecture-pillars.md)
 - [SKILL.md](SKILL.md): the agent-facing five-phase checklist and red lines
 - [Machine-readable overview for search agents](llms.txt)
 

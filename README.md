@@ -4,7 +4,7 @@
 
 **给你的 AI 装一副自有资产外骨骼。**
 
-只读盘点 · 唯一真源 · 三层记忆漏斗 · 确定性守卫 · 八大工程治理支柱
+只读盘点 · 唯一真源 · 三层记忆漏斗 · 确定性守卫 · 九大工程治理支柱
 
 [![CI](https://github.com/muzlin00-sketch/agent-system-bootstrap/actions/workflows/ci.yml/badge.svg)](https://github.com/muzlin00-sketch/agent-system-bootstrap/actions/workflows/ci.yml)
 [![Node >= 18](https://img.shields.io/badge/Node-%3E%3D%2018-3c873a?logo=node.js&logoColor=white)](https://nodejs.org)
@@ -19,7 +19,7 @@
 
 ## English TL;DR
 
-`agent-system-bootstrap` is a zero-dependency AI skill that turns a messy multi-tool setup — several agents, each with its own copy of global prompts and skills, drifting apart — into **one canonical source of truth**, a layered memory funnel, deterministic guards, and eight engineering pillars. It scans read-only first, asks you to approve the blueprint, backs up every original file as `.bak-<timestamp>` (never deletes), then links each tool's entry to the canonical repo and verifies everything.
+`agent-system-bootstrap` is a zero-dependency AI skill that turns a messy multi-tool setup — several agents, each with its own copy of global prompts and skills, drifting apart — into **one canonical source of truth**, a layered memory funnel, deterministic guards, and nine engineering pillars. It scans read-only first, asks you to approve the blueprint, backs up every original file as `.bak-<timestamp>` (never deletes), then links each tool's entry to the canonical repo and verifies everything.
 
 Architecture over templates: the ceiling is your judgment, not a fixed formula. It ships no bloated bundle of unfamiliar skills — it ships the machinery to grow your own. Node.js `>= 18`, no npm install, MIT licensed.
 
@@ -58,7 +58,7 @@ Architecture over templates: the ceiling is your judgment, not a fixed formula. 
 │   ├── governance.json               预算阈值：maxAgentsChars / maxRuleChars
 │   └── governance.example.json       本机配置的参考示例（对照着写 ~/.agents/config/local.json）
 ├── skills/                           技能真源，一个技能一个目录
-│   ├── skill-authoring/              8 个核心底座技能（见下表）
+│   ├── skill-authoring/              9 个核心底座技能（见下表）
 │   │   ├── SKILL.md
 │   │   └── agents/openai.yaml        中文显示名与触发说明
 │   └── ...
@@ -94,7 +94,7 @@ Architecture over templates: the ceiling is your judgment, not a fixed formula. 
 
 下沉时**在原位置留一句能点开的指针**，不要直接删掉规则——删掉之后没人知道它曾经存在过。
 
-### 八个核心底座技能
+### 九个核心底座技能
 
 脚手架默认装的是完整底座，不是空壳。它们不解决具体业务，而是让「长期维护」这件事本身变得可行：
 
@@ -108,8 +108,9 @@ Architecture over templates: the ceiling is your judgment, not a fixed formula. 
 | `subagent-collaboration` | 多代理怎么分工、怎么写任务书、并发写域与交付验收 |
 | `feature-review` | 换人换上下文盲审，防「改弱断言自我放行」，结论必须落地 |
 | `continuous-evolution` | 收尾清同步债，纠错先辨前提错还是做法错，教训分级沉淀 |
+| `package-distribution` | 物理分包、幂等安装与回滚、跨平台压缩与双层校验 |
 
-配套 4 篇基石规范沉在 `knowledge/`：记忆分层与编写取向、项目文档体系、工程设计与同类根治、多代理委托与异源盲审。它们如何互相咬合成闭环，见 [八大支柱如何协同](references/architecture-pillars.md)。
+配套 5 篇基石规范沉在 `knowledge/`：记忆分层与编写取向、项目文档体系、工程设计与同类根治、多代理委托与异源盲审、分发包设计与安装器。它们如何互相咬合成闭环，见 [九大支柱如何协同](references/architecture-pillars.md)。
 
 **只想要一个干净的收纳柜？** 加 `--minimal`，只装 `skill-authoring` 与 1 篇基础规范，`AGENTS.md` 里也不会渲染指向不存在技能的架构路由行（不留死链）。之后随时不带 `--minimal` 重跑即可补齐——已有的自定义条目与分类都会原样保留。
 
@@ -153,7 +154,10 @@ git clone https://github.com/muzlin00-sketch/agent-system-bootstrap.git ~/.agent
 
 仓库根目录本身就是一个合法的标准 AI Skill（`SKILL.md` + `agents/` + `references/` + `scripts/` + `templates/`），**clone 完就能用，不需要编译、不需要 `npm install`**。
 
-### 方式 4：Release 离线压缩包
+### 方式 4：离线压缩包
+
+离线包可直接运行 `node scripts/package-release.mjs --out <目录>`；解压后的目录已包含版本清单与打包脚本，可再次发出。
+
 
 从 [Releases](https://github.com/muzlin00-sketch/agent-system-bootstrap/releases) 下载 `agent-system-bootstrap.zip`，解压后把 `agent-system-bootstrap/` 整个目录放进任意一个技能的存放位置（同上）。
 
@@ -214,7 +218,7 @@ node scripts/scan-existing.mjs --home "$HOME" --json    # 机器可读；凭据�
 |---|---|---|
 | 技能全家桶（如 `superpowers`、`ECC` 一类） | 大量现成技能，装完立刻有很多可调用能力 | 是「内容」，不是「机制」；装得越多上下文越贵，且版本与触发词由上游决定 |
 | 单纯同步脚本 / dotfiles 仓库 | 把配置从 A 搬到 B，保持文件一致 | 一致不等于有结构；没有预算、没有守卫、没有分层判据，分叉只是被搬运开 |
-| **本框架** | 唯一真源 + 三层漏斗 + 确定性守卫 + 八大治理支柱，以及可成长的空位 | 不自带业务技能；产出质量取决于你对自己工作流的理解与判断 |
+| **本框架** | 唯一真源 + 三层漏斗 + 确定性守卫 + 九大治理支柱，以及可成长的空位 | 不自带业务技能；产出质量取决于你对自己工作流的理解与判断 |
 
 三者并不冲突：你可以只用本框架搭好骨架，把别人的技能当作内容装进去。
 
@@ -234,7 +238,7 @@ node --test tests/e2e.test.mjs     # 等价于 npm test
 
 - [方法论与分层](references/methodology-and-layers.md) —— 三层架构、预算怎么定、写作取向怎么把握
 - [迁移手册](references/migration-playbook.md) —— 合并冲突、拆分臃肿技能、安全回滚
-- [八大支柱如何协同](references/architecture-pillars.md) —— 各机制之间如何互相咬合成闭环
+- [九大支柱如何协同](references/architecture-pillars.md) —— 各机制之间如何互相咬合成闭环
 - [SKILL.md](SKILL.md) —— 完整的五阶段执行清单与红线
 - [English README](README.en.md) —— 完整英文导览
 - [llms.txt](llms.txt) —— 面向联网 AI 与检索代理的结构化索引与 FAQ

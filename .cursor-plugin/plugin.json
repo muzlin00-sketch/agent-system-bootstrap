@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/cursor-plugin-manifest.json",
   "name": "agent-system-bootstrap",
   "displayName": "Agent System Bootstrap",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "One canonical AGENTS.md and skills library for every AI coding agent. Read-only scan, layered memory, deterministic guards. Root SKILL.md is the single skill.",
   "skills": "./",
   "author": {

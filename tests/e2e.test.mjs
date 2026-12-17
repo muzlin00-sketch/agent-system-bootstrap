@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import crypto from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN = path.join(ROOT, 'scripts', 'scan-existing.mjs');
@@ -164,12 +165,14 @@ const DEFAULT_SKILLS = [
   'registry-first',
   'skill-authoring',
   'subagent-collaboration',
+  'package-distribution',
 ];
 const DEFAULT_DOCS = [
   'project-doc-system：项目文档体系规范.md',
   '工程设计与同类根治指南.md',
   '多代理委托、异源盲审与并发纪律.md',
   '记忆分层与编写取向.md',
+  '分发包设计与安装器规范.md',
 ];
 
 // ================================================================ Test 1 只读扫描
@@ -296,7 +299,7 @@ test('Test 1: scan-existing 只读盘点——分叉、同名冲突、跳过内�
 
 // ================================================================ Test 2 完整模式全链路
 
-test('Test 2: 完整模式——8 技能 + 4 规范 → 安全备份建链 → VERIFY: PASS', t => {
+test('Test 2: 完整模式——9 技能 + 5 规范 → 安全备份建链 → VERIFY: PASS', t => {
   const sb = sandbox(t, 'full');
   try {
     const {home, repo} = sb;
@@ -311,10 +314,10 @@ test('Test 2: 完整模式——8 技能 + 4 规范 → 安全备份建链 → V
     // 2a 默认完整模式
     const init = runScript(INIT, ['--repo', repo, '--home', home], sb);
     assert.equal(init.code, 0, `init-scaffold 应成功\n${init.out}`);
-    assert.match(init.stdout, /模式：完整底座（8 个技能 \+ 4 篇规范）/, `应明示装了完整底座\n${init.stdout}`);
+    assert.match(init.stdout, /模式：完整底座（9 个技能 \+ 5 篇规范）/, `应明示装了完整底座\n${init.stdout}`);
 
     const skills = fs.readdirSync(path.join(repo, 'skills'), {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name).sort();
-    assert.deepEqual(skills, DEFAULT_SKILLS, '完整模式必须装齐 8 个核心技能');
+    assert.deepEqual(skills, [...DEFAULT_SKILLS].sort(), '完整模式必须装齐 9 个核心技能');
     for (const name of DEFAULT_SKILLS) {
       assert.ok(exists(path.join(repo, 'skills', name, 'SKILL.md')), `缺 ${name}/SKILL.md`);
       assert.ok(exists(path.join(repo, 'skills', name, 'agents', 'openai.yaml')), `缺 ${name}/agents/openai.yaml（中文元数据）`);
@@ -323,7 +326,7 @@ test('Test 2: 完整模式——8 技能 + 4 规范 → 安全备份建链 → V
     for (const cat of fs.readdirSync(path.join(repo, 'knowledge'), {withFileTypes: true}).filter(e => e.isDirectory())) {
       for (const f of fs.readdirSync(path.join(repo, 'knowledge', cat.name))) if (f.endsWith('.md') && f !== 'README.md') docFiles.push(f);
     }
-    assert.deepEqual(docFiles.sort(), DEFAULT_DOCS.map(s => s.split('：').pop()).sort(), '完整模式必须装齐 4 篇基石规范');
+    assert.deepEqual(docFiles.sort(), DEFAULT_DOCS.map(s => s.split('：').pop()).sort(), '完整模式必须装齐 5 篇基石规范');
     const gov = readJson(path.join(repo, 'config', 'governance.json')).governance;
     assert.equal(gov.maxAgentsChars, 12288, 'AGENTS.md 预算默认应为 12288');
 
@@ -360,8 +363,8 @@ test('Test 2: 完整模式——8 技能 + 4 规范 → 安全备份建链 → V
     const verify = runTool('skill-ctl.mjs', ['verify', '--home', home], sb);
     assert.match(verify.stdout, /VERIFY: PASS/, `verify 应 PASS\n${verify.out}`);
     assert.equal(verify.code, 0, `verify 应返回 0\n${verify.out}`);
-    // 三个工具目录（.agents / .codex / .claude）各挂 8 个技能 = 24 项链接
-    assert.match(verify.stdout, /✓ 链接状态：入口与 24 项技能链接全部指向仓库/, '应报告 24 项技能链接就绪');
+    // 三个工具目录（.agents / .codex / .claude）各挂 9 个技能 = 27 项链接
+    assert.match(verify.stdout, /✓ 链接状态：入口与 27 项技能链接全部指向仓库/, '应报告 27 项技能链接就绪');
 
     // 2d 本机配置登记了真源仓库（绑定凭据），且是按键合并写出来的
     const local = readJson(path.join(home, '.agents', 'config', 'local.json'));
@@ -428,7 +431,8 @@ test('Test 3: --minimal 极简 → 升级补齐完整模式，用户自定义条
     // 3c 升级重跑：补齐技能与规范，并补登索引
     const upgrade = runScript(INIT, ['--repo', repo, '--home', home], sb);
     assert.equal(upgrade.code, 0, `升级重跑应成功\n${upgrade.out}`);
-    assert.match(upgrade.stdout, /\[merge\].*knowledge[\\/]+index\.json.*补登 3 条内置条目/, `应补登 3 条内置条目\n${upgrade.stdout}`);
+    // 记忆分层为首条基线规范，其余四篇补齐，共 5 篇。
+    assert.match(upgrade.stdout, /\[merge\].*knowledge[\\/]+index\.json.*补登 4 条内置条目/, `应补登 4 条内置条目\n${upgrade.stdout}`);
 
     const upgraded = readJson(indexPath);
     const ids = upgraded.items.map(x => x.id);
@@ -443,7 +447,7 @@ test('Test 3: --minimal 极简 → 升级补齐完整模式，用户自定义条
       assert.ok(exists(path.join(repo, item.path)), `索引条目 ${item.id} 指向的文档不存在：${item.path}`);
     }
     const skillDirs = fs.readdirSync(path.join(repo, 'skills'), {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name).sort();
-    assert.deepEqual(skillDirs, DEFAULT_SKILLS, '升级后必须补齐 8 个核心技能');
+    assert.deepEqual(skillDirs, [...DEFAULT_SKILLS].sort(), '升级后必须补齐 9 个核心技能');
 
     // 3d --force 刷新 AGENTS.md 路由表；原文件备份，用户条目依旧保留
     const force = runScript(INIT, ['--repo', repo, '--home', home, '--force'], sb);
@@ -584,6 +588,17 @@ test('Test 5: 守卫反向证伪——超预算 / 缺元数据 / 孤儿文档 / 
     const govPath = path.join(repo, 'config', 'governance.json');
     const govOriginal = fs.readFileSync(govPath, 'utf8');
     const gov = JSON.parse(govOriginal);
+    const localPath = path.join(home, '.agents', 'config', 'local.json');
+    const localOriginal = fs.readFileSync(localPath, 'utf8');
+    const local = JSON.parse(localOriginal);
+    local.governance = {maxAgentsChars: 100000};
+    fs.writeFileSync(localPath, `${JSON.stringify(local, null, 2)}\n`, 'utf8');
+    const allowed = runTool('skill-ctl.mjs', ['verify', '--home', home], sb);
+    assert.match(allowed.stdout, /VERIFY: PASS/, '本机 governance 显式覆盖应允许更高字符预算');
+    local.governance.maxAgentsChars = 200;
+    fs.writeFileSync(localPath, `${JSON.stringify(local, null, 2)}\n`, 'utf8');
+    expectVerifyRed(sb, /AGENTS\.md 超预算：\d+ \/ 200 字符/, '本机 governance 显式覆盖应压过仓库预算');
+    fs.writeFileSync(localPath, localOriginal, 'utf8');
     gov.governance.maxAgentsChars = 200;
     fs.writeFileSync(govPath, `${JSON.stringify(gov, null, 2)}\n`, 'utf8');
     expectVerifyRed(sb, /AGENTS\.md 超预算：\d+ \/ 200 字符/, 'AGENTS.md 超过字符预算');
@@ -820,4 +835,170 @@ test('Test 6: 生态可见性清单一致——版本号单一真源、保留名
     assert.ok(zh.includes(cmd), `README.md 的安装矩阵缺这条命令：${cmd}`);
   }
   assert.ok(zh.includes('agent-system-bootstrap.zip'), 'README.md 应给出离线压缩包下载方式');
+});
+
+// ================================================================ Test 7 自繁殖重打包闭环
+
+test('Test 7: 外层打包可在解压后运行；二次 bundle 排除私人内容并可在新仓安装', t => {
+  const sb = sandbox(t, 'repack');
+  try {
+    const out1 = path.join(sb.dir, 'release1');
+    const pack1 = run(path.join(ROOT, 'scripts', 'package-release.mjs'), ['--out', out1], sb);
+    assert.equal(pack1.code, 0, `外层封装应成功\n${pack1.out}`);
+    const zip1 = path.join(out1, 'agent-system-bootstrap.zip');
+    assert.ok(exists(zip1), '外层 ZIP 应存在');
+    assert.ok(exists(`${zip1}.sha256`), '外层 .sha256 应存在');
+    assert.equal(
+      crypto.createHash('sha256').update(fs.readFileSync(zip1)).digest('hex'),
+      fs.readFileSync(`${zip1}.sha256`, 'utf8').trim().split(/\s+/)[0],
+      '外层包校验和应可核对',
+    );
+    const listing1 = spawnSync('unzip', ['-Z1', zip1], {encoding: 'utf8', windowsHide: true});
+    assert.equal(listing1.status, 0, `unzip 列表应成功\n${listing1.stderr}`);
+    const zipNames1 = listing1.stdout.trim().split(/\r?\n/);
+    assert.ok(zipNames1.every(name => name.startsWith('agent-system-bootstrap/')), 'ZIP 必须保留唯一最外层目录');
+    assert.ok(zipNames1.includes('agent-system-bootstrap/package.json'), '解压后保留版本元数据');
+    assert.ok(zipNames1.includes('agent-system-bootstrap/scripts/package-release.mjs'), '解压后保留打包脚本');
+    assert.ok(zipNames1.includes('agent-system-bootstrap/SHA256SUMS'), '包内自带校验清单');
+    assert.ok(!zipNames1.some(name => /(^|\/)(tests|\.github|\.git)\//.test(name) || name.endsWith('/.git')), '外层不夹带工程目录');
+
+    // 解压到隔离沙盒 A，从解压目录再打一次包，防止 zip 丢失 package.json 或脚本依赖。
+    const a = sandbox(t, 'unpack-a');
+    try {
+      const unpack = spawnSync('unzip', ['-q', zip1, '-d', a.repo], {encoding: 'utf8', windowsHide: true});
+      assert.equal(unpack.status, 0, `解压外层包应成功\n${unpack.stderr}`);
+      const installedSkill = path.join(a.repo, 'agent-system-bootstrap');
+      const outA = path.join(a.dir, 'release-a');
+      const packA = run(path.join(installedSkill, 'scripts', 'package-release.mjs'), ['--out', outA], {...a, cwd: a.repo});
+      assert.equal(packA.code, 0, `解压后的技能应能再次运行 package-release\n${packA.out}`);
+      const zipA = path.join(outA, 'agent-system-bootstrap.zip');
+      assert.ok(exists(zipA), '解压后再次打包应产生 ZIP');
+
+      // 用解压出的技能初始化 Repo A，并加入一个私有技能和一条不公开的业务知识文档。
+      const userRepo = path.join(a.dir, 'repo-a');
+      const initA = run(path.join(installedSkill, 'scripts', 'init-scaffold.mjs'), ['--repo', userRepo, '--home', a.home], a);
+      assert.equal(initA.code, 0, `解压出的 init-scaffold 应可初始化\n${initA.out}`);
+      const privateName = 'private-team-only';
+      const privateSkill = path.join(userRepo, 'skills', privateName);
+      fs.mkdirSync(path.join(privateSkill, 'agents'), {recursive: true});
+      fs.writeFileSync(
+        path.join(privateSkill, 'SKILL.md'),
+        '---\nname: private-team-only\ndescription: 私有技能，仅本机使用。\nscope: personal\nmetadata:\n  visibility: private\n---\n\n# Private team skill\n\nPRIVATE_BODY_SENTINEL\n',
+        'utf8',
+      );
+      fs.writeFileSync(path.join(privateSkill, 'agents', 'openai.yaml'), 'interface:\n  display_name: "私有技能"\n  short_description: "不应分发"\n  default_prompt: "不应分发"\n', 'utf8');
+      fs.appendFileSync(path.join(userRepo, '.gitignore'), `\nskills/${privateName}/\n`, 'utf8');
+      const privateDocName = '个人业务档案.md';
+      fs.writeFileSync(path.join(userRepo, 'knowledge', '通用规范', privateDocName), '# 个人业务档案\n\nPRIVATE_KNOWLEDGE_SENTINEL\n', 'utf8');
+      const fakeIndex = readJson(path.join(userRepo, 'knowledge', 'index.json'));
+      fakeIndex.items.push({
+        id: 'local.spec.private-team-only',
+        title: '个人业务档案',
+        path: `knowledge/通用规范/${privateDocName}`,
+        category: '通用规范',
+        kind: 'spec',
+        authority: 'canonical',
+        scope: 'local',
+        status: 'active',
+        summary: '验证私有资料不会进入二次分发包。',
+        updatedAt: '2026-12-16',
+      });
+      fs.writeFileSync(path.join(userRepo, 'knowledge', 'index.json'), `${JSON.stringify(fakeIndex, null, 2)}\n`, 'utf8');
+
+      const linkA = run(path.join(userRepo, 'tools', 'skill-ctl.mjs'), ['link', '--apply', '--home', a.home], {...a, repo: userRepo});
+      assert.equal(linkA.code, 0, `Repo A link --apply 应成功\n${linkA.out}`);
+      const verifyA = run(path.join(userRepo, 'tools', 'skill-ctl.mjs'), ['verify', '--home', a.home], {...a, repo: userRepo});
+      assert.equal(verifyA.code, 0, `Repo A verify 应成功\n${verifyA.out}`);
+      assert.match(verifyA.stdout, /VERIFY: PASS/, 'Repo A 应通过终验');
+      const linkedOut = path.join(a.dir, 'out-link');
+      const linkedTarget = path.join(userRepo, 'tools', 'bootstrap-assets');
+      fs.symlinkSync(linkedTarget, linkedOut, WIN ? 'junction' : 'dir');
+      const selfOut = run(path.join(userRepo, 'tools', 'skill-ctl.mjs'), ['bundle', '--out', linkedOut], {...a, repo: userRepo});
+      assert.notEqual(selfOut.code, 0, '符号链接指向治理仓库时必须拒绝输出');
+      assert.match(selfOut.stderr, /--out 不能位于源目录内部/, '应明确提示链接输出位于源目录内');
+      const blockedZip = path.join(a.dir, 'blocked-zip');
+      fs.mkdirSync(path.join(blockedZip, 'agent-system-bootstrap.zip'), {recursive: true});
+      const dirOut = run(path.join(userRepo, 'tools', 'skill-ctl.mjs'), ['bundle', '--out', blockedZip, '--force'], {...a, repo: userRepo});
+      assert.notEqual(dirOut.code, 0, '目标 ZIP 是目录时必须拒绝覆盖');
+      assert.match(dirOut.stderr, /目标路径是目录，拒绝覆盖/, '应指出目录目标拒绝覆盖');
+      const blockedSum = path.join(a.dir, 'blocked-sum');
+      fs.mkdirSync(path.join(blockedSum, 'agent-system-bootstrap.zip.sha256'), {recursive: true});
+      const sumOut = run(path.join(userRepo, 'tools', 'skill-ctl.mjs'), ['bundle', '--out', blockedSum, '--force'], {...a, repo: userRepo});
+      assert.notEqual(sumOut.code, 0, '目标校验文件是目录时必须拒绝覆盖');
+      assert.match(sumOut.stderr, /目标路径是目录，拒绝覆盖/, '应拒绝把目录当成校验文件输出');
+      const restoreMarker = fs.readFileSync(path.join(userRepo, 'tools', 'skill-ctl.mjs'));
+      const restoreGen = fs.readFileSync(path.join(userRepo, 'tools', 'gen-readme.mjs'));
+      fs.writeFileSync(path.join(userRepo, 'tools', 'skill-ctl.mjs'), `${restoreMarker}\n// drift-skill-ctl\n`, 'utf8');
+      fs.writeFileSync(path.join(userRepo, 'tools', 'gen-readme.mjs'), `${restoreGen}\n// drift-gen-readme\n`, 'utf8');
+      const driftOut = path.join(a.dir, 'drift');
+      const drift = run(path.join(userRepo, 'tools', 'skill-ctl.mjs'), ['bundle', '--out', driftOut], {...a, repo: userRepo});
+      assert.notEqual(drift.code, 0, '被改动的框架文件应拒绝分发');
+      assert.match(drift.stderr, /tools\/skill-ctl\.mjs/, '指纹异常应列出 skill-ctl');
+      assert.match(drift.stderr, /tools\/gen-readme\.mjs/, '指纹异常应一次列出 gen-readme');
+      fs.writeFileSync(path.join(userRepo, 'tools', 'skill-ctl.mjs'), restoreMarker);
+      fs.writeFileSync(path.join(userRepo, 'tools', 'gen-readme.mjs'), restoreGen);
+
+      // 从 Repo A 触发 bundle（转发到 pack-framework），二次分发的 ZIP 不应携带私人材料。
+      const outB = path.join(a.dir, 'release-b');
+      const bundleA = run(path.join(userRepo, 'tools', 'skill-ctl.mjs'), ['bundle', '--out', outB], {...a, repo: userRepo});
+      assert.equal(bundleA.code, 0, `Repo A bundle 应成功\n${bundleA.out}`);
+      const zipB = path.join(outB, 'agent-system-bootstrap.zip');
+      assert.ok(exists(zipB), '二次 bundle 应生成 ZIP');
+      const listingB = spawnSync('unzip', ['-Z1', zipB], {encoding: 'utf8', windowsHide: true});
+      assert.equal(listingB.status, 0, `二次 ZIP 列表应成功\n${listingB.stderr}`);
+      const namesB = listingB.stdout.trim().split(/\r?\n/);
+      assert.ok(namesB.some(name => name === 'agent-system-bootstrap/SKILL.md'), '二次包应含引导技能');
+      assert.ok(namesB.some(name => name === 'agent-system-bootstrap/templates/tool-pack-framework.mjs.tmpl'), '二次包应含打包模板');
+      assert.ok(namesB.some(name => name === 'agent-system-bootstrap/templates/skill-package-distribution-SKILL.md.tmpl'), '二次包应含第九技能模板');
+      assert.ok(namesB.some(name => name === 'agent-system-bootstrap/templates/doc-package-distribution.md.tmpl'), '二次包应含第五规范模板');
+      assert.ok(namesB.includes('agent-system-bootstrap/tools/skill-ctl.mjs'), '二次包应含治理工具');
+      assert.ok(namesB.includes('agent-system-bootstrap/config/categories.json'), '二次包应含分类配置');
+      assert.ok(namesB.includes('agent-system-bootstrap/scripts/init-scaffold.mjs'), '二次包应含初始化器');
+      assert.ok(namesB.every(name => name.startsWith('agent-system-bootstrap/')), '二次包仍必须保留唯一最外层目录');
+      const forbidden = [
+        `agent-system-bootstrap/${privateName}/SKILL.md`,
+        `agent-system-bootstrap/${privateSkill}/SKILL.md`,
+        `agent-system-bootstrap/${privateDocName}`,
+        'agent-system-bootstrap/knowledge/通用规范/个人业务档案.md',
+        'agent-system-bootstrap/config/local.json',
+      ];
+      for (const name of forbidden) assert.ok(!namesB.includes(name), `二次包不得包含私有材料：${name}`);
+      const scanB = spawnSync('unzip', ['-p', zipB], {encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024});
+      assert.equal(scanB.status, 0, `读取二次 ZIP 内容应成功\n${scanB.stderr}`);
+      assert.ok(!scanB.stdout.includes('PRIVATE_BODY_SENTINEL'), '二次包内容不得含私有技能正文');
+      assert.ok(!scanB.stdout.includes('PRIVATE_KNOWLEDGE_SENTINEL'), '二次包内容不得含个人知识正文');
+      assert.ok(!scanB.stdout.includes('private-team-only'), '二次包不得含私有技能标识');
+
+      // 全新沙盒 B：从二次包解压，重新初始化、建链、终验。
+      const b = sandbox(t, 'unpack-b');
+      try {
+        const unpackB = spawnSync('unzip', ['-q', zipB, '-d', b.repo], {encoding: 'utf8', windowsHide: true});
+        assert.equal(unpackB.status, 0, `解压二次包应成功\n${unpackB.stderr}`);
+        const installedB = path.join(b.repo, 'agent-system-bootstrap');
+        const repoB = path.join(b.dir, 'repo-b');
+        const initB = run(path.join(installedB, 'scripts', 'init-scaffold.mjs'), ['--repo', repoB, '--home', b.home], b);
+        assert.equal(initB.code, 0, `二次包 init-scaffold 应成功\n${initB.out}`);
+        const linkB = run(path.join(repoB, 'tools', 'skill-ctl.mjs'), ['link', '--apply', '--home', b.home], {...b, repo: repoB});
+        assert.equal(linkB.code, 0, `二次包 link --apply 应成功\n${linkB.out}`);
+        const verifyB = run(path.join(repoB, 'tools', 'skill-ctl.mjs'), ['verify', '--home', b.home], {...b, repo: repoB});
+        assert.equal(verifyB.code, 0, `二次包 verify 应成功\n${verifyB.out}`);
+        assert.match(verifyB.stdout, /VERIFY: PASS/, '二次包生成的仓库应通过终验');
+        const verifyScript = spawnSync('unzip', ['-p', zipB, 'agent-system-bootstrap/SHA256SUMS'], {encoding: 'utf8', windowsHide: true});
+        assert.equal(verifyScript.status, 0, '应可读取包内校验清单');
+        for (const line of verifyScript.stdout.trim().split(/\r?\n/)) {
+          const m = /^([0-9a-f]{64})  (.+)$/.exec(line);
+          assert.ok(m, `SHA256SUMS 行格式正确：${line}`);
+          const p = path.join(installedB, ...m[2].split('/'));
+          assert.ok(exists(p), `二次包校验项应存在：${m[2]}`);
+          assert.equal(crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'), m[1], `SHA256SUMS 校验失败：${m[2]}`);
+        }
+      } finally {
+        b.cleanup();
+      }
+    } finally {
+      a.cleanup();
+    }
+  } finally {
+    sb.cleanup();
+  }
 });

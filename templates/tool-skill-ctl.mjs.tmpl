@@ -563,7 +563,8 @@ function usage(err) {
   node tools/skill-ctl.mjs audit [--list] [--json]
   node tools/skill-ctl.mjs link [--apply] [--home <dir>] [--tools a,b,c] [--force-rebind]
   node tools/skill-ctl.mjs status [--home <dir>]
-  node tools/skill-ctl.mjs verify [--home <dir>] [--check-links]`);
+  node tools/skill-ctl.mjs verify [--home <dir>] [--check-links]
+  node tools/skill-ctl.mjs bundle [--out <dir>] [--overwrite|--force] [--dry-run]`);
   return err ? 2 : 0;
 }
 
@@ -815,6 +816,10 @@ function cmdVerify(args, home) {
 function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   if (!cmd || ['--help', '-h', 'help'].includes(cmd)) return usage();
+  if (cmd === 'bundle') {
+    const r = spawnSync(process.execPath, [path.join(TOOLS, 'pack-framework.mjs'), ...rest], {cwd: ROOT, stdio: 'inherit'});
+    return r.status ?? 1;
+  }
   let args;
   let home;
   try {

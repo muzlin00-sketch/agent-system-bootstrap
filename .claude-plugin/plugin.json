@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "agent-system-bootstrap",
   "displayName": "Agent System Bootstrap",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "One canonical AGENTS.md and skills library for every AI coding agent. Read-only scan, layered memory, deterministic guards. Ships no bloat: it owns the machinery, you own the content.",
   "author": {
     "name": "Mooz",

@@ -1,8 +1,8 @@
 {
   "name": "agent-system-bootstrap",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": false,
-  "description": "Unify drifting AGENTS.md / CLAUDE.md prompts and same-name skills across 75+ AI agents into one canonical repository. Read-only scan, three-layer memory funnel, character budget, deterministic guards, and eight engineering pillars. Zero dependencies, no build step.",
+  "description": "Unify AGENTS.md / CLAUDE.md prompts and skills in one canonical repository. Read-only scan, layered memory, deterministic guards, nine engineering pillars and reproducible framework packaging.",
   "type": "module",
   "license": "MIT",
   "author": "Mooz",
@@ -32,7 +32,8 @@
   "scripts": {
     "test": "node --test tests/e2e.test.mjs",
     "scan": "node scripts/scan-existing.mjs",
-    "init": "node scripts/init-scaffold.mjs"
+    "init": "node scripts/init-scaffold.mjs",
+    "package": "node scripts/package-release.mjs"
   },
   "files": [
     "SKILL.md",

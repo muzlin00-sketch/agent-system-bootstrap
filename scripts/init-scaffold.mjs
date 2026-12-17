@@ -22,12 +22,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = path.resolve(HERE, '..');
 const TEMPLATES = path.join(SKILL_DIR, 'templates');
+const IS_BOOTSTRAP_TREE = isFile(path.join(SKILL_DIR, 'agents', 'openai.yaml'))
+  && isFile(path.join(SKILL_DIR, 'SKILL.md'))
+  && fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8').includes('name: agent-system-bootstrap');
 const WIN = process.platform === 'win32';
 const DEFAULT_CATEGORIES = ['通用规范', '工程架构', '运维环境', '领域知识'];
 const DEFAULT_DESCRIPTIONS = {
@@ -38,7 +42,7 @@ const DEFAULT_DESCRIPTIONS = {
 };
 const GUIDE_NAME = '记忆分层与编写取向.md';
 /**
- * 完整版内置的扩展技能（加上基础技能 skill-authoring 共 8 个）。
+ * 完整版内置的扩展技能（加上基础技能 skill-authoring 共 9 个）。
  * --minimal 时整份清单不装，AGENTS.md 里对应的路由行也不渲染——否则会留下指向不存在技能的死链。
  */
 const EXTRA_SKILLS = [
@@ -49,12 +53,14 @@ const EXTRA_SKILLS = [
   {name: 'subagent-collaboration', md: 'skill-subagent-collaboration-SKILL.md.tmpl', yaml: 'skill-subagent-collaboration-openai.yaml.tmpl'},
   {name: 'feature-review', md: 'skill-feature-review-SKILL.md.tmpl', yaml: 'skill-feature-review-openai.yaml.tmpl'},
   {name: 'continuous-evolution', md: 'skill-continuous-evolution-SKILL.md.tmpl', yaml: 'skill-continuous-evolution-openai.yaml.tmpl'},
+  {name: 'package-distribution', md: 'skill-package-distribution-SKILL.md.tmpl', yaml: 'skill-package-distribution-openai.yaml.tmpl'},
 ];
-/** 完整版内置的扩展知识文档（加上基础规范共 4 篇），与 EXTRA_SKILLS 同生同灭。 */
+/** 完整版内置的扩展知识文档（加上基础规范共 5 篇），与 EXTRA_SKILLS 同生同灭。 */
 const EXTRA_DOCS = [
   {file: '项目文档体系规范.md', tmpl: 'doc-project-doc-system.md.tmpl', category: 'arch'},
   {file: '工程设计与同类根治指南.md', tmpl: 'doc-engineering-root-cause.md.tmpl', category: 'arch'},
   {file: '多代理委托、异源盲审与并发纪律.md', tmpl: 'doc-multi-agent-review.md.tmpl', category: 'main'},
+  {file: '分发包设计与安装器规范.md', tmpl: 'doc-package-distribution.md.tmpl', category: 'main'},
 ];
 /** AGENTS.md 的架构路由块：完整版渲染成表格行，--minimal 时整块删除。 */
 const ARCH_ROUTES = [
@@ -65,6 +71,7 @@ const ARCH_ROUTES = [
   ['任务可拆分、要并行推进，或多窗口同时改同一仓库', 'skills/subagent-collaboration/SKILL.md'],
   ['功能板块收口，需要一个独立视角审查一遍', 'skills/feature-review/SKILL.md'],
   ['改动收尾清同步债，或被指出方法、流程有问题', 'skills/continuous-evolution/SKILL.md'],
+  ['交付第三方的分发包设计、安装器、校验与重新打包', 'skills/package-distribution/SKILL.md'],
 ];
 function archRoutesBlock(minimal) {
   if (minimal) return '';
@@ -80,7 +87,7 @@ const HELP = `用法: node init-scaffold.mjs --repo <目标仓库路径> [选项
   --force                   目标文件已存在时：先备份为 <file>.bak-<时间戳> 再覆盖（默认跳过）
   --minimal                 只装最小骨架：skill-authoring 技能 + 1 篇基础规范；不装其余架构与治理技能
 
-默认装完整底座：8 个核心技能 + 4 篇基石规范。只想要一个空壳收纳柜时加 --minimal。
+默认装完整底座：9 个核心技能 + 5 篇基石规范。只想要一个空壳收纳柜时加 --minimal。
 只依赖 Node.js 内置模块。不执行 git commit，不推送。`;
 
 function parseArgs(list) {
@@ -371,6 +378,67 @@ function mergeJson(existing, incoming) {
   return out;
 }
 
+/** 保存自举壳的原始指纹；治理仓库里的客制正文不能随二次分发带走。 */
+function saveFrameworkSnapshot(repo) {
+  if (!IS_BOOTSTRAP_TREE) return;
+  const shell = path.join(repo, 'tools', 'bootstrap-assets');
+  const files = {};
+  const templateFiles = {};
+  const bootstrap = {};
+  const hash = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+  for (const rel of ['tools/skill-ctl.mjs', 'tools/check-all.mjs', 'tools/gen-readme.mjs', 'tools/pack-framework.mjs',
+    'config/categories.json', 'config/governance.json', 'config/governance.example.json', '.githooks/pre-push',
+    ...EXTRA_SKILLS.flatMap(sk => [`skills/${sk.name}/SKILL.md`, `skills/${sk.name}/agents/openai.yaml`]),
+    'skills/skill-authoring/SKILL.md', 'skills/skill-authoring/agents/openai.yaml']) {
+    const target = path.join(repo, ...rel.split('/'));
+    if (isFile(target)) files[rel] = hash(target);
+  }
+  const packSelf = path.join(repo, 'tools', 'bootstrap-assets', 'tools', 'pack-framework.mjs');
+  if (isFile(path.join(repo, 'tools', 'pack-framework.mjs'))) {
+    const source = path.join(repo, 'tools', 'pack-framework.mjs');
+    fs.mkdirSync(path.dirname(packSelf), {recursive: true});
+    fs.copyFileSync(source, packSelf);
+    bootstrap['tools/pack-framework.mjs'] = hash(source);
+  }
+  for (const item of EXTRA_DOCS.map(d => d.file).concat(GUIDE_NAME)) {
+    const dirs = fs.readdirSync(path.join(repo, 'knowledge'), {withFileTypes: true}).filter(e => e.isDirectory() && !e.name.startsWith('.'));
+    const dir = dirs.find(e => isFile(path.join(repo, 'knowledge', e.name, item)));
+    if (dir) files[`knowledge/${dir.name}/${item}`] = hash(path.join(repo, 'knowledge', dir.name, item));
+  }
+  for (const d of ['agents', 'references', 'scripts', 'templates', '.claude-plugin', '.codex-plugin', '.cursor-plugin']) {
+    const src = path.join(SKILL_DIR, d);
+    if (!fs.existsSync(src)) continue;
+    for (const f of walk(SKILL_DIR, d)) {
+      const target = path.join(shell, ...f.split('/'));
+      fs.mkdirSync(path.dirname(target), {recursive: true});
+      fs.copyFileSync(path.join(SKILL_DIR, ...f.split('/')), target);
+      if (f.startsWith('templates/')) templateFiles[f.slice('templates/'.length)] = hash(target);
+    }
+  }
+  for (const rel of ['scripts/scan-existing.mjs', 'scripts/init-scaffold.mjs', 'scripts/package-release.mjs', 'SKILL.md', 'agents/openai.yaml', 'LICENSE']) {
+    if (!isFile(path.join(SKILL_DIR, rel))) continue;
+    const target = path.join(shell, rel);
+    fs.mkdirSync(path.dirname(target), {recursive: true});
+    fs.copyFileSync(path.join(SKILL_DIR, rel), target);
+    bootstrap[rel] = hash(path.join(SKILL_DIR, rel));
+  }
+  const packTarget = path.join(shell, 'tools', 'pack-framework.mjs');
+  if (isFile(packTarget)) bootstrap['tools/pack-framework.mjs'] = hash(packTarget);
+  fs.writeFileSync(path.join(shell, 'framework.json'), `${JSON.stringify({files, templateFiles, bootstrap}, null, 2)}\n`, 'utf8');
+}
+function isFile(p) {
+  try { return fs.statSync(p).isFile(); } catch { return false; }
+}
+function walk(root, rel) {
+  const out = [];
+  for (const e of fs.readdirSync(path.join(root, rel), {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (['.DS_Store', 'Thumbs.db', '.git'].includes(e.name)) continue;
+    const f = `${rel}/${e.name}`;
+    if (e.isDirectory()) out.push(...walk(root, f)); else if (e.isFile()) out.push(f);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- 主流程
 
 function main() {
@@ -487,6 +555,7 @@ function main() {
     ['tools/check-all.mjs', 'tool-check-all.mjs.tmpl'],
     ['tools/gen-readme.mjs', 'tool-gen-readme.mjs.tmpl'],
   ]) put(path.join(repo, file), fill(template(tmpl), vars));
+  put(path.join(repo, 'tools', 'pack-framework.mjs'), fill(template('tool-pack-framework.mjs.tmpl'), vars));
 
   say('五、知识库（索引 + 内置规范 + 分类目录）');
   const indexFile = path.join(repo, 'knowledge', 'index.json');
@@ -545,8 +614,9 @@ function main() {
       put(path.join(repo, 'skills', sk.name, 'agents', 'openai.yaml'), fill(template(sk.yaml), vars));
     }
   } else {
-    say('  [minimal] 跳过其余 7 个架构与治理技能');
+    say('  [minimal] 跳过其余 8 个架构与治理技能');
   }
+  if (!DRY && !MINIMAL && IS_BOOTSTRAP_TREE && !stats.failed.length) saveFrameworkSnapshot(repo);
 
   // 七、本机配置：按键合并，已有键不动
   say('七、本机配置（~/.agents/config/local.json，按键合并）');

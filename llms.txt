@@ -1,15 +1,15 @@
 # agent-system-bootstrap
 
-> A zero-dependency AI skill and Claude Code plugin that turns drifting AGENTS.md / CLAUDE.md files and conflicting same-name skills into one canonical repository shared by 75+ agents. Architecture-first: it ships the machinery (read-only scanner, three-layer memory funnel, character budget for AGENTS.md, indexed knowledge base, deterministic guards, eight engineering pillars) and lets you author the content. Node.js >= 18, no npm install, MIT licensed. Version 1.1.0, maintained by Mooz.
+> A zero-dependency AI skill and Claude Code plugin that turns drifting AGENTS.md / CLAUDE.md files and conflicting same-name skills into one canonical repository shared by 75+ agents. Architecture-first: it ships the machinery (read-only scanner, three-layer memory funnel, character budget for AGENTS.md, indexed knowledge base, deterministic guards, nine engineering pillars) and lets you author the content. Node.js >= 18, no npm install, MIT licensed. Version 1.2.0, maintained by Mooz.
 
 ## Docs
 
-- [README (Chinese, full)](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/README.md): complete design rationale, architecture tree, the eight pillars, and the install matrix.
+- [README (Chinese, full)](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/README.md): complete design rationale, architecture tree, the nine pillars, and the install matrix.
 - [README (English, full)](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/README.en.md): the same content in English, for search and reference agents.
 - [SKILL.md](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/SKILL.md): the agent-facing five-phase playbook (scan, align, scaffold, migrate, link) and its red lines.
 - [Methodology and layering](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/references/methodology-and-layers.md): why content lives in a given layer, how the character budget is set, and how to write judgment criteria instead of fixed word lists.
 - [Migration playbook](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/references/migration-playbook.md): merging conflicting prompts, splitting bloated skills, and rolling back safely.
-- [How the eight pillars fit together](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/references/architecture-pillars.md): the closed loop from taking work to delivering it to getting better.
+- [How the nine pillars fit together](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/references/architecture-pillars.md): the closed loop from taking work to delivering it to getting better.
 - [Contributing](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/CONTRIBUTING.md): the boundaries this repository keeps, and how to change templates or scripts safely.
 - [Security policy](https://github.com/muzlin00-sketch/agent-system-bootstrap/blob/main/SECURITY.md): the guarantees about network access, dependencies, and credential handling.
 - [Changelog of releases](https://github.com/muzlin00-sketch/agent-system-bootstrap/releases)
@@ -20,7 +20,7 @@
 - **Dependencies:** zero. Only Node.js built-in modules, so there is no supply-chain install step.
 - **Requirements:** Node.js 18 or newer for the bundled scripts; the skill also works by copy-paste without running anything.
 - **Network:** none. The scripts never make network requests and collect no telemetry.
-- **Install options:** `npx skills add muzlin00-sketch/agent-system-bootstrap -g`; the Claude Code marketplace (`/plugin marketplace add muzlin00-sketch/agent-system-bootstrap`, then `/plugin install agent-system-bootstrap@agent-system-bootstrap-marketplace`); a plain `git clone` into any skills directory; or the release zip with `SHA256SUMS`.
+- **Install options:** `npx skills add muzlin00-sketch/agent-system-bootstrap -g`; the Claude Code marketplace (`/plugin marketplace add muzlin00-sketch/agent-system-bootstrap`, then `/plugin install agent-system-bootstrap@agent-system-bootstrap-marketplace`); a plain `git clone` into any skills directory; `node scripts/package-release.mjs` from the unpacked skill; or the release zip with `SHA256SUMS`.
 - **Repository layout:** the repository root *is* one skill, so a clone is immediately usable. There is deliberately no top-level `skills/` directory, which keeps the "single skill at the plugin root" path working in Claude Code.
 - **Safety:** every overwritten file is renamed to `.bak-<timestamp>`, never deleted. A binding lock refuses to repoint an existing home directory at a different repository without `--force-rebind`.
 
@@ -34,7 +34,7 @@ The framework answers with one canonical source plus a layered funnel, so conten
 - Task-specific executable procedures live in `skills/<name>/SKILL.md`.
 - Long-form principles, parameter tables, and case notes live in an indexed knowledge base, so they load only when needed.
 
-Deterministic guards check the whole thing and exit non-zero on failure, which makes "the AI said it was done" a claim a program can verify. The eight pillars are `skill-authoring`, `project-doc-system`, `architecture-first`, `registry-first`, `agent-decision-boundary`, `subagent-collaboration`, `feature-review`, and `continuous-evolution`, supported by four foundational specs in the knowledge base.
+Deterministic guards check the whole thing and exit non-zero on failure, which makes "the AI said it was done" a claim a program can verify. The nine pillars are `skill-authoring`, `project-doc-system`, `architecture-first`, `registry-first`, `agent-decision-boundary`, `subagent-collaboration`, `feature-review`, and `continuous-evolution`, `package-distribution`, supported by five foundational specs in the knowledge base.
 
 ## FAQ
 
